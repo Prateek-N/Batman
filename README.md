@@ -18,10 +18,10 @@ The build uses the Windows .NET Framework compiler and assemblies. You can also 
 1. Type `open calculator` and press Enter to try the local command path.
 2. Choose **Enable hello batman**. Use an installed English Windows desktop speech recognizer, an offline voice, and the default Windows microphone and output device.
 3. Say **hello batman**. Batman speaks **hello what i can do for you today** once.
-4. Say **open calculator**. Batman asks Windows to launch Calculator and speaks the launch result. The same phrase also works as **hello batman open calculator**.
+4. Say **open calculator**. Batman asks Windows to launch Calculator, looks for a visible Calculator window in your session and speaks the result. You can also say **hello batman open calculator** in one breath.
 5. Say **go to sleep** to return to the wake phrase. **Stop listening**, the **Stop** button, or tray **Stop** ends capture. During playback use Stop or Esc. The microphone is closed during speech output.
 
-**Listen** starts a command session directly. Voice commands time out after 15 seconds of silence. **Settings** controls the installed voice, rate, volume, spoken replies, file access, provider, start at login, and wake at login. The last two settings are independent. Closing the bar hides it. Open it from the tray or use the registered shortcut shown there. Choose **Quit** from the tray to exit.
+Choose **Use text only** to type without microphone capture. **Try the voice** plays the greeting locally. **Listen** starts a command session directly. The command window times out after 15 seconds. **Settings** controls the installed voice, rate, volume, spoken replies, local system access and provider. Starting in the tray at login has a separate opt-in for the microphone. Closing the bar hides it. Open it from the tray or use the registered shortcut shown there. Choose **Quit** from the tray to exit.
 
 ## Commands
 
@@ -36,14 +36,21 @@ The build uses the Windows .NET Framework compiler and assemblies. You can also 
 | `screenshot` | Copy the primary screen to the clipboard after approval. |
 | `find in downloads "invoice"` | List up to 50 matching immediate children of Downloads. |
 | `read file "C:\Work\notes.txt"` | Display a local text file up to 64 KB after review. File contents stay out of narration. |
+| `edit file "C:\Work\notes.txt"` | Open the local editor for a UTF-8 .txt file up to 64 KB. Review the new contents before saving. The original is saved beside it with a `.batman-backup` suffix. Move an existing backup before the next edit. |
+| `recycle file "C:\Work\notes.txt"`, `restore file "C:\Work\notes.txt"` | Batman uses a reversible rename in the same folder. Recycle adds `.batman-recycled` to the filename. Restore takes the original path and refuses collisions. |
+| `mouse speed`, `set mouse speed 10`, `undo mouse speed` | Read the Windows pointer speed, review a change from 1 to 20 or undo the latest change if the setting still matches. |
+| `system history`, `clear system history` | Show or clear up to 100 local receipts with time, action and outcome. Locking the desktop clears the receipts and setting undo state. |
 | `create folder "C:\Work\Drafts"` | Review and create a new folder inside an existing parent. |
 | `copy file "C:\Work\notes.txt" to "D:\Archive\notes.txt"` | Review exact paths, stage the copy, verify its SHA-256 digest and publish to a new destination. |
 | `move file "C:\Work\a.txt" to "D:\Archive\a.txt"` | Move a file. Across fixed drives the source is retired after the verified copy commits. |
 | `rename file "C:\Work\a.txt" to "C:\Work\b.txt"` | Rename an existing file to an unused path. |
-| `save workflow morning ["open notes","wait","open calculator"]` | Save 1–8 built-in launch, clock, help or wait steps locally. Use `run workflow morning`, `list workflows` and `delete workflow morning`. |
+| `save workflow morning ["open notes","wait","open calculator"]` | Save 1–8 local steps. Use `run workflow morning`, `list workflows` and `delete workflow morning`. |
+| `save workflow find-text ["find on page","type {{query}}"]` | Run with `run workflow find-text with ferry tickets` or `run workflow find-text with {"query":"ferry tickets"}`. Batman reviews each input and checks the active window. Browser typing requires an English Find field in Chrome, Edge or Firefox. |
 | `ask What is a leap year?`, `screen What does this message mean?` | Request one model answer, optionally with one primary-screen image. Select a provider and model in Settings first. |
 
-File operations use fixed local drives, verify directory components, reject reparse points and reserve the source file across review. Existing destinations are preserved. Settings and workflow definitions live in `%LOCALAPPDATA%\BatmanAssistant`. Stored API keys use Windows per-user DPAPI and are bound to the configured API root. The app starts with its microphone off unless the user has enabled wake at login and Windows launched it at sign-in.
+Enable **Local system access** in Settings for files, registered apps and pointer settings. Use **Allow once** or Ctrl+Shift+Enter in the focused review dialog. Reviews expire after 24 seconds. File operations use fixed local drives, reject reparse points and reserve the source across review. Copies and cross-drive moves skip files with additional NTFS streams. [Windows mouse speed settings](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-systemparametersinfow)
+
+Settings and workflow definitions live in `%LOCALAPPDATA%\BatmanAssistant`. Runtime workflow values stay in memory. Stored API keys use Windows per-user DPAPI and are bound to the configured API root. The app starts with its microphone off unless the user has enabled wake at login and Windows launched it at sign-in.
 
 ### Model connections
 
@@ -57,20 +64,24 @@ Provider answers are display text. Voice sessions can read the final answer loca
 ```powershell
 .\out\batman-cli.exe --help
 .\out\batman-cli.exe --json "what time is it"
+.\out\batman-cli.exe --provider ollama --model llama3.2 "ask What is a leap year?"
 'what day is it', 'open calculator' | .\out\batman-cli.exe
 .\out\Batman.exe --stop
 .\scripts\package.ps1
 ```
 
-The CLI supports the fixed local app, folder, settings, time and date commands. The package command builds and tests the executables, creates a portable ZIP in `out`, and writes its SHA-256 checksum. GitHub Actions builds the same archive on Windows.
+The CLI runs built-in commands locally. Only explicit `ask` requests send text to the provider and model selected on the command line. The provider options are `ollama`, `openrouter` (`OPENROUTER_API_KEY`), `vercel` (`AI_GATEWAY_API_KEY`), `deepseek` (`DEEPSEEK_API_KEY`) and `custom` (`BATMAN_CUSTOM_ROOT`). For a custom key, set `BATMAN_CUSTOM_KEY` and bind `BATMAN_CUSTOM_KEY_ROOT` to the complete API root including its trailing slash.
+
+The package command builds and tests the executables, creates a portable ZIP in `out`, and writes its SHA-256 checksum. GitHub Actions builds the same archive on Windows.
 
 ## Verification and project scope
 
 ```powershell
 .\scripts\build.ps1 -Test
 .\out\Batman.Tests.exe --speech
+.\out\Batman.Tests.exe --speech --voice-desktop
 ```
 
-The base suite uses temporary files, synthetic credentials, fake model replies and a real command-bar window. The optional speech check uses Windows synthesis to create WAV files and the installed English recognizer to decode them. It exercises the standalone wake phrase, command and combined phrase without opening a microphone.
+The base suite uses temporary files, synthetic credentials, fake model replies and a real command-bar window. The optional speech check uses Windows synthesis to create WAV files and the installed English recognizer to decode them. The desktop voice test uses synthesized input, writes two temporary speech outputs, launches Calculator and issues a spoken Stop. Use `--cross-volume` when the repository and TEMP are on different fixed drives.
 
 [Implementation status](STATUS.md) tracks the outstanding requirements and verification. [clone.md](clone.md) is the original product brief. Its reference-project file inventory is historical context. Batman builds exclusively from the source under `src`.

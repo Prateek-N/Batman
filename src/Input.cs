@@ -43,6 +43,7 @@ namespace Batman
         struct Event { public uint Type; public Payload Data; }
         [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint count, Event[] events, int size);
         [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+        internal static bool Held(Keys key) { return (GetAsyncKeyState((int)key) & 0x8000) != 0; }
         [DllImport("user32.dll")] static extern bool GetCursorPos(out System.Drawing.Point point);
         [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(System.Drawing.Point point);
         [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window, uint flags);
@@ -62,19 +63,28 @@ namespace Batman
             return KeysFor.ContainsKey(cmd) || cmd == "scroll up" || cmd == "scroll down" ||
                 cmd.StartsWith("press ") || input.StartsWith("type ", StringComparison.OrdinalIgnoreCase);
         }
-        public static Reply Run(string input, IntPtr window, int pid, Func<string,bool> approve, Func<bool> restore, Func<bool> focused)
+        public static bool ValidText(string text)
         {
+            return text.Length > 0 && text.Length <= 5000 && !System.Text.RegularExpressions.Regex.IsMatch(text, @"[\x00-\x1f\x7f]");
+        }
+        public static Reply Run(string input, IntPtr window, int pid, Func<string,bool> approve,
+            Func<bool> restore, Func<bool> focused, bool finding, out bool completed)
+        {
+            completed = false;
             string cmd = Desktop.Normalize(input);
             bool typing = input.StartsWith("type ", StringComparison.OrdinalIgnoreCase);
             bool scroll = cmd == "scroll up" || cmd == "scroll down";
             Keys[] chord;
             if (!KeysFor.TryGetValue(cmd, out chord) && !typing && !scroll) return new Reply("Unsupported shortcut.");
             string text = typing ? input.Substring(5) : "";
-            if (typing && (text.Length == 0 || text.Length > 5000 || System.Text.RegularExpressions.Regex.IsMatch(text, @"[\x00-\x1f\x7f]")))
+            if (typing && !ValidText(text))
                 return new Reply("Use one line of 1 to 5000 printable characters.");
             string app;
             using (var process = Process.GetProcessById(pid)) app = process.ProcessName;
-            if (typing && !String.Equals(app, "notepad", StringComparison.OrdinalIgnoreCase) &&
+            bool browserFind = finding && (String.Equals(app, "chrome", StringComparison.OrdinalIgnoreCase) ||
+                String.Equals(app, "msedge", StringComparison.OrdinalIgnoreCase) ||
+                String.Equals(app, "firefox", StringComparison.OrdinalIgnoreCase));
+            if (typing && !browserFind && !String.Equals(app, "notepad", StringComparison.OrdinalIgnoreCase) &&
                 !String.Equals(app, "winword", StringComparison.OrdinalIgnoreCase))
                 return new Reply("Literal typing is available in Notepad and Word.");
             if (!approve("Send input to " + app + "\r\n" + (typing ? "Type exactly:\r\n" + text : cmd))) return new Reply("Cancelled.");
@@ -82,6 +92,9 @@ namespace Batman
             var target = AutomationElement.FocusedElement;
             if (target == null || target.Current.ProcessId != pid || target.Current.IsPassword)
                 return new Reply("Could not verify a non-password target.");
+            if (typing && browserFind && (target.Current.ControlType != ControlType.Edit ||
+                !target.Current.Name.StartsWith("Find", StringComparison.OrdinalIgnoreCase)))
+                return new Reply("The browser Find field could not be verified.");
             if (typing && target.Current.ControlType != ControlType.Edit && target.Current.ControlType != ControlType.Document)
                 return new Reply("Choose an editable document in the target window.");
             foreach (int key in new[] { 1, 2, 4, 13, 16, 17, 18, 27, 91, 92 })
@@ -119,6 +132,7 @@ namespace Batman
                 }
                 return new Reply("Windows accepted " + sent + " of " + events.Count + " input events. Check the target.");
             }
+            completed = true;
             return new Reply("Sent input to " + app + ".");
         }
     }

@@ -57,7 +57,7 @@ try {
     [BatmanSmoke.Window]::Submit($entry.Current.NativeWindowHandle, 0x000C, 'open calculator')
     [BatmanSmoke.Window]::Submit((Control-Named 'Run').Current.NativeWindowHandle, 0x00F5, $null)
     $null = Wait-For {
-        Control-Named 'Windows accepted the request to open calculator.'
+        Control-Named 'Calculator is open.'
     } 'a successful launch receipt'
     $null = Wait-For {
         Get-Process -Name CalculatorApp,Calculator -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }

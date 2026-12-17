@@ -16,7 +16,15 @@ namespace Batman
     {
         public readonly string Text;
         public readonly bool Private;
-        public Reply(string text, bool sensitive = false) { Text = text; Private = sensitive; }
+        public readonly string Outcome;
+        public Reply(string text, bool sensitive = false, string outcome = "Skipped")
+        {
+            Text = text;
+            Private = sensitive;
+            Outcome = outcome;
+        }
+        public static Reply Completed(string text, bool sensitive = false) { return new Reply(text, sensitive, "Completed"); }
+        public static Reply Cancelled() { return new Reply("Cancelled.", false, "Cancelled"); }
     }
 
     // Called on the UI thread. A transition retires all callbacks from its predecessor.
@@ -58,8 +66,14 @@ namespace Batman
         }
         public void Arm() { armed = true; Listen(true); }
         public void Manual() { misses = 0; Listen(false); }
-        public void Stop() { armed = false; Enter(Phase.Off); }
-        public void Sleep() { if (armed) Listen(true); else Stop(); }
+        public event Action Stopped;
+        public void Stop()
+        {
+            armed = false;
+            Enter(Phase.Off);
+            if (Stopped != null) Stopped();
+        }
+        public void Sleep() { if (armed) Listen(true); else Enter(Phase.Off); }
         public void Timeout() { if (State == Phase.Listening) Sleep(); }
 
         void Listen(bool wake)

@@ -50,6 +50,7 @@ namespace Batman
         readonly Timer poll = new Timer { Interval = 100 }, expiry = new Timer { Interval = 20000 };
         IntPtr target;
         int pid;
+        long focusRevision;
         Marks overlay;
         readonly List<Target> snapshot = new List<Target>();
         sealed class Target
@@ -68,7 +69,7 @@ namespace Batman
             IntPtr current = GetForegroundWindow();
             int currentPid;
             if (current == IntPtr.Zero || GetWindowThreadProcessId(current, out currentPid) == 0 || currentPid == ownPid) return;
-            if (target != current || pid != currentPid) { Clear(); target = current; pid = currentPid; }
+            if (target != current || pid != currentPid) { Clear(); target = current; pid = currentPid; focusRevision++; }
         }
         public void Clear()
         {
@@ -132,11 +133,12 @@ namespace Batman
                 if (!m.Success || !Int32.TryParse(m.Groups[1].Value, out index) || index > snapshot.Count)
                     return new Reply("Choose a current number from show numbers.");
                 var item = snapshot[index - 1]; IntPtr window = target; int process = pid;
+                long revision = focusRevision;
                 Clear();
                 string app;
                 using (var proc = Process.GetProcessById(process)) app = proc.ProcessName;
                 if (!approve("Invoke button " + index + " in " + app + "\r\n" + item.Name)) return new Reply("Cancelled.");
-                if (!Live(window, process)) return new Reply("The target window changed.");
+                if (!Live(window, process) || revision != focusRevision) return new Reply("The target window changed.");
                 if (GetForegroundWindow() != window && !SetForegroundWindow(window)) return new Reply("Could not restore the target window.");
                 var fresh = Buttons().Where(b => Automation.Compare(b.Element, item.Element) && b.Name == item.Name && b.Bounds == item.Bounds).ToList();
                 if (fresh.Count != 1 || GetForegroundWindow() != window) return new Reply("The reviewed button changed.");
@@ -168,11 +170,30 @@ namespace Batman
         public Reply Send(string input, Func<string, bool> approve)
         {
             Observe();
-            IntPtr window = target; int process = pid;
-            if (!Live(window, process)) return new Reply("Activate the target window first.");
+            bool completed;
+            return SendToTarget(input, approve, focusRevision, false, out completed);
+        }
+        public Func<string,bool,string> BindWorkflow(Func<string, bool> approve)
+        {
+            Observe();
+            long revision = focusRevision;
+            return delegate(string step, bool finding)
+            {
+                bool completed;
+                Reply result = SendToTarget(step, approve, revision, finding, out completed);
+                return completed ? null : result.Text;
+            };
+        }
+        Reply SendToTarget(string input, Func<string,bool> approve, long revision, bool finding, out bool completed)
+        {
+            completed = false;
+            IntPtr window = target;
+            int process = pid;
+            Func<bool> valid = delegate { return Live(window, process) && revision == focusRevision; };
+            if (!valid()) return new Reply("The target is unavailable or changed.");
             return Input.Run(input, window, process, approve,
-                delegate { return Live(window, process) && (GetForegroundWindow() == window || SetForegroundWindow(window)); },
-                delegate { return Live(window, process) && GetForegroundWindow() == window; });
+                delegate { return valid() && (GetForegroundWindow() == window || SetForegroundWindow(window)); },
+                delegate { return valid() && GetForegroundWindow() == window; }, finding, out completed);
         }
         public void Dispose() { Clear(); poll.Dispose(); expiry.Dispose(); }
     }

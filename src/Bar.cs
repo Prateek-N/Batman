@@ -21,21 +21,26 @@ namespace Batman
             "Questions (choose a provider and model in Settings)\r\n" +
             "ask Explain a leap year\r\nscreen What does this message mean?\r\n\r\n" +
             "Local system access (enable in Settings)\r\nopen installed app chrome\r\n" +
+            "mouse speed · set mouse speed 10 · undo mouse speed\r\nsystem history · clear system history\r\n" +
             "find in downloads \"invoice\"\r\nread file \"C:\\Work\\note.txt\"\r\n" +
+            "edit file \"C:\\Work\\note.txt\"\r\nrecycle file \"C:\\Work\\note.txt\"\r\nrestore file \"C:\\Work\\note.txt\"\r\n" +
             "create folder \"C:\\Work\\Drafts\"\r\ncopy file \"C:\\Work\\note.txt\" to \"C:\\Work\\Drafts\\note.txt\"\r\n\r\n" +
             "Workflows\r\nsave workflow morning [\"open notes\",\"wait\",\"open calculator\"]\r\n" +
+            "save workflow find-text [\"find on page\",\"type {{query}}\"]\r\nrun workflow find-text with ferry tickets\r\n" +
             "list workflows · run workflow morning · delete workflow morning\r\n\r\n" +
             "Say hello batman to start. Use Stop or the Esc shortcut to interrupt playback.";
         readonly Preferences prefs;
         readonly Session session;
         readonly LocalChat chat = new LocalChat();
         readonly Gateway gateway = new Gateway();
+        readonly SystemAccess systemAccess = new SystemAccess();
         readonly Batman.Controls targets = new Batman.Controls();
         readonly Label status = new Label(), sharing = new Label();
         readonly TextBox entry = new TextBox(), output = new TextBox();
         readonly NotifyIcon tray = new NotifyIcon();
         readonly Timer silence = new Timer { Interval = 15000 };
-        readonly Button wake;
+        readonly Button wake, textOnly;
+        readonly FlowLayoutPanel onboarding;
         bool exiting, settingsOpen, locked, resumeWake, escRegistered, toggleRegistered, disposed;
         int interruptions;
         Form modal;
@@ -60,40 +65,65 @@ namespace Batman
             finally { CloseDesktop(desktop); }
         }
 
-        public Bar(bool login)
+        public Bar(bool login) : this(login, (owner, settings) => new WindowsAudio(owner, settings)) { }
+
+        internal Bar(bool login, Func<Control, Preferences, IAudio> makeAudio)
         {
             SetProcessDPIAware();
             prefs = Storage.Load<Preferences>("settings.json");
             Text = "Batman"; AccessibleName = "Batman command bar";
-            Font = new Font("Segoe UI", 10); BackColor = Color.FromArgb(26, 29, 34); ForeColor = Color.WhiteSmoke;
+            Font = new Font("Segoe UI", 10); BackColor = Color.FromArgb(24, 27, 33); ForeColor = Color.WhiteSmoke;
             TopMost = true; StartPosition = FormStartPosition.Manual; ShowInTaskbar = false;
-            ClientSize = new Size(590, 253); MinimumSize = new Size(510, 260);
+            MaximizeBox = false;
+            ClientSize = new Size(550, 268); MinimumSize = new Size(450, 285);
             Rectangle work = Screen.PrimaryScreen.WorkingArea;
             Location = new Point(work.Left + Math.Max(0, (work.Width - Width) / 2), work.Top + 18);
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new Padding(12, 6, 12, 10) };
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 37));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Padding = new Padding(12, 6, 12, 10) };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             Controls.Add(layout);
-            status.Dock = DockStyle.Fill; status.TextAlign = ContentAlignment.MiddleLeft; status.ForeColor = Color.Khaki; layout.Controls.Add(status);
-            var line = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Margin = Padding.Empty };
+            status.AutoSize = true; status.Padding = new Padding(0, 4, 0, 6);
+            status.ForeColor = Color.FromArgb(255, 214, 112); layout.Controls.Add(status);
+            var line = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Top, ColumnCount = 2, Margin = Padding.Empty };
             line.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); line.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            entry.Dock = DockStyle.Fill; entry.AccessibleName = "Type a command or question"; entry.MaxLength = 5000;
-            var run = Button("Run", delegate { SendTyped(); }); line.Controls.Add(entry); line.Controls.Add(run); layout.Controls.Add(line);
+            entry.Anchor = AnchorStyles.Left | AnchorStyles.Right; entry.AccessibleName = "Type a command or question"; entry.MaxLength = 5000;
+            entry.Font = new Font("Segoe UI", 12);
+            var run = Button("Run", delegate { SendTyped(); });
+            run.BackColor = Color.FromArgb(255, 214, 112); run.ForeColor = BackColor;
+            run.Padding = new Padding(12, 1, 12, 1);
+            line.Controls.Add(entry); line.Controls.Add(run); layout.Controls.Add(line);
             entry.KeyDown += delegate(object s, KeyEventArgs e) { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; SendTyped(); } };
-            var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty };
-            wake = Button("Enable hello batman", delegate { if (!locked) session.Arm(); });
+            var actions = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Margin = Padding.Empty };
+            wake = Button("Enable hello batman", delegate { if (!locked) { onboarding.Visible = false; session.Arm(); } });
             actions.Controls.AddRange(new Control[] { wake, Button("Listen", delegate { if (!locked) session.Manual(); }),
                 Button("Stop", FullStop), Button("Settings", Settings), Button("Commands", delegate { ReplyText(Guide); }) });
             layout.Controls.Add(actions);
             output.Multiline = true; output.ReadOnly = true; output.Dock = DockStyle.Fill; output.ScrollBars = ScrollBars.Vertical;
-            output.BackColor = Color.FromArgb(36, 40, 47); output.ForeColor = Color.WhiteSmoke; output.BorderStyle = BorderStyle.FixedSingle;
-            output.AccessibleName = "Final answer"; output.Text = "Type a command, or enable hello batman for offline voice.";
-            layout.Controls.Add(output); sharing.Dock = DockStyle.Fill; sharing.TextAlign = ContentAlignment.MiddleLeft;
+            output.BackColor = BackColor; output.ForeColor = Color.WhiteSmoke; output.BorderStyle = BorderStyle.None;
+            output.Margin = new Padding(5, 10, 3, 3);
+            output.AccessibleName = "Final answer";
+            output.Text = "Type open calculator and press Enter, or enable hands-free voice.\r\nThe wake phrase uses your default microphone locally.";
+            layout.Controls.Add(output);
+            onboarding = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Margin = Padding.Empty };
+            textOnly = Button("Use text only", delegate
+            {
+                FullStop();
+                onboarding.Visible = false;
+                ReplyText("Text mode. Type a command and press Enter.");
+                entry.Focus();
+            });
+            onboarding.Controls.AddRange(new Control[] { Button("Try the voice", delegate { if (!locked) session.Preview(); }), textOnly });
+            layout.Controls.Add(onboarding);
+            sharing.AutoSize = true; sharing.ForeColor = Color.FromArgb(179, 190, 206); sharing.Padding = new Padding(0, 5, 0, 0);
+            sharing.Font = new Font("Segoe UI", 9);
             sharing.Text = "Screen sharing off"; layout.Controls.Add(sharing);
-            session = new Session(new WindowsAudio(this, prefs), Dispatch, ShowState, ReplyText, delegate { return prefs.SpeakReplies; });
+            session = new Session(makeAudio(this, prefs), Dispatch, ShowState, ReplyText, delegate { return prefs.SpeakReplies; });
+            session.Stopped += targets.Clear;
             var menu = new ContextMenuStrip();
             var showItem = menu.Items.Add("Show command bar", null, delegate { Reveal(); });
             menu.Items.Add("Listen for hello batman", null, delegate { if (!locked && !settingsOpen && modal == null) session.Arm(); });
@@ -127,7 +157,9 @@ namespace Batman
         static Button Button(string text, Action action)
         {
             var b = new Button { Text = text, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                ForeColor = SystemColors.ControlText, UseVisualStyleBackColor = true, AccessibleName = text };
+                FlatStyle = FlatStyle.Flat, ForeColor = Color.WhiteSmoke, BackColor = Color.FromArgb(49, 55, 65),
+                Padding = new Padding(3, 1, 3, 1), AccessibleName = text };
+            b.FlatAppearance.BorderSize = 0;
             b.Click += delegate { action(); }; return b;
         }
         protected override bool ShowWithoutActivation { get { return true; } }
@@ -141,7 +173,10 @@ namespace Batman
         void SendTyped()
         {
             if (locked || settingsOpen) return;
-            string cmd = entry.Text; entry.Clear(); session.Submit(cmd, false);
+            string cmd = entry.Text;
+            if (!String.IsNullOrWhiteSpace(cmd)) onboarding.Visible = false;
+            entry.Clear();
+            session.Submit(cmd, false);
         }
         void ShowState(Phase state)
         {
@@ -160,20 +195,22 @@ namespace Batman
             if (active && !escRegistered) escRegistered = RegisterHotKey(Handle, 2, 0x4000, 0x1B);
             if (!active && escRegistered) { UnregisterHotKey(Handle, 2); escRegistered = false; }
             status.Text = label + (active && escRegistered ? "  ·  Esc stops" : "");
-            sharing.Text = "Screen sharing off";
+            sharing.MaximumSize = new Size(Math.Max(250, ClientSize.Width - 36), 44);
+            sharing.Text = "Screen sharing off  ·  " + (String.IsNullOrWhiteSpace(prefs.Model) ?
+                "Local commands" : prefs.Provider + " / " + prefs.Model);
             tray.Text = "Batman · " + label;
             wake.Enabled = !session.Armed;
         }
         public void FullStop()
         {
-            interruptions++; resumeWake = false; session.Stop(); targets.Clear();
+            interruptions++; resumeWake = false; session.Stop();
             if (modal != null) { modal.DialogResult = DialogResult.Cancel; modal.Close(); }
             sharing.Text = "Screen sharing off"; ReplyText("Stopped.");
         }
         void SuspendSession()
         {
             if (locked) return;
-            bool restore = session.Armed; locked = true; FullStop(); resumeWake = restore; Hide();
+            bool restore = session.Armed; locked = true; FullStop(); systemAccess.Reset(); resumeWake = restore; Hide();
         }
         void ResumeSession()
         {
@@ -217,7 +254,7 @@ namespace Batman
             if (locked || modal != null) return;
             bool rearm = session.Armed;
             int epoch = interruptions;
-            session.Stop(); targets.Clear(); sharing.Text = "Screen sharing off"; settingsOpen = true;
+            session.Stop(); sharing.Text = "Screen sharing off"; settingsOpen = true;
             try
             {
                 using (var dialog = new SettingsDialog(prefs))
@@ -231,6 +268,7 @@ namespace Batman
             {
                 modal = null; settingsOpen = false;
                 if (!locked && rearm && interruptions == epoch) session.Arm();
+                else ShowState(Phase.Off);
             }
         }
         bool Approve(string action)
@@ -240,6 +278,29 @@ namespace Batman
             {
                 modal = review;
                 try { return review.ShowDialog(this) == DialogResult.OK && !locked; }
+                finally { modal = null; }
+            }
+        }
+        string EditText(string path, string text)
+        {
+            if (locked || modal != null) return null;
+            using (var editor = new Form { StartPosition = FormStartPosition.CenterParent, Text = "Edit " + path,
+                ClientSize = new Size(570, 360), Font = Font, TopMost = true })
+            {
+                modal = editor;
+                try
+                {
+                    var content = new TextBox { Text = text, Multiline = true, AcceptsReturn = true,
+                        Dock = DockStyle.Fill, ScrollBars = ScrollBars.Both, AccessibleName = "File contents", MaxLength = 65536 };
+                    var actions = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 48, FlowDirection = FlowDirection.RightToLeft };
+                    var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
+                    var review = new Button { Text = "Review changes", DialogResult = DialogResult.OK, AutoSize = true };
+                    actions.Controls.AddRange(new Control[] { cancel, review });
+                    editor.Controls.Add(content);
+                    editor.Controls.Add(actions);
+                    editor.CancelButton = cancel;
+                    return editor.ShowDialog(this) == DialogResult.OK && !locked ? content.Text : null;
+                }
                 finally { modal = null; }
             }
         }
@@ -257,12 +318,11 @@ namespace Batman
             if (cmd == "help" || cmd == "commands") return new Reply(Guide, true);
             if (Batman.Controls.Reserved(cmd)) return targets.Run(input, Approve);
             if (Input.Reserved(input)) return targets.Send(input, Approve);
+            if (cmd == "open calculator") return await Desktop.OpenCalculator(token);
             string local = Desktop.Execute(input, Desktop.Launch);
             if (local != null) return new Reply(local);
-            if (cmd.StartsWith("open installed app ", StringComparison.Ordinal))
-                return InstalledApps.Open(cmd.Substring(19), prefs.SystemAccess, Approve);
-            if (Files.Reserved(input)) return await Files.Run(input, prefs.SystemAccess, Approve, token);
-            if (Workflows.Reserved(input)) return await Workflows.Run(input, voice, Desktop.Launch, token);
+            if (SystemAccess.Reserved(input)) return await systemAccess.Run(input, prefs.SystemAccess, Approve, EditText, token);
+            if (Workflows.Reserved(input)) return await Workflows.Run(input, voice, Desktop.Launch, token, targets.BindWorkflow(Approve));
             if (cmd == "screenshot")
             {
                 if (!Approve("Copy the primary screen to the Windows clipboard?")) return new Reply("Cancelled.");

@@ -12,7 +12,7 @@ $refs = @('System.dll','System.Core.dll','System.Windows.Forms.dll','System.Draw
     'System.Net.Http.dll','System.Web.Extensions.dll','System.Security.dll', $speech)
 $refs += @('UIAutomationClient.dll','UIAutomationTypes.dll','WindowsBase.dll') |
     ForEach-Object { Join-Path (Join-Path $framework 'WPF') $_ }
-$flags = @('/nologo','/platform:x64','/optimize+','/warnaserror+','/utf8output')
+$flags = @('/nologo','/platform:x64','/optimize+','/warnaserror+','/utf8output','/codepage:65001')
 $flags += $refs | ForEach-Object { "/reference:$_" }
 $sources = @(Get-ChildItem (Join-Path $root 'src') -Filter '*.cs' | ForEach-Object FullName)
 function Build-Target($name, $entry, $kind, $files) {

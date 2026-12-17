@@ -48,11 +48,11 @@ namespace Batman
             using (var target = new LocalPath(matches.First()))
             using (var image = target.ReadStream())
             {
-                if (!approve("Launch installed application\r\n" + target.FullName)) return new Reply("Cancelled.");
+                if (!approve("Launch installed application\r\n" + target.FullName)) return Reply.Cancelled();
                 using (Process child = Process.Start(new ProcessStartInfo(target.FullName) {
                     UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(target.FullName)
                 })) { }
-                return new Reply("Started " + name + ".");
+                return Reply.Completed("Started " + name + ".");
             }
         }
     }

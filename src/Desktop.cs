@@ -4,6 +4,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Batman
 {
@@ -58,6 +60,32 @@ namespace Batman
             if (command == "what day is it") return DateTime.Today.ToLongDateString();
             if (command == "help") return String.Join(Environment.NewLine, Commands.OrderBy(s => s));
             return null;
+        }
+        public static async Task<Reply> OpenCalculator(CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            Launch(Targets["open calculator"]);
+            var elapsed = Stopwatch.StartNew();
+            using (var current = Process.GetCurrentProcess())
+            {
+                while (elapsed.Elapsed < TimeSpan.FromSeconds(8))
+                {
+                    token.ThrowIfCancellationRequested();
+                    foreach (var name in new[] { "CalculatorApp", "Calculator", "calc" })
+                    {
+                        bool visible = false;
+                        foreach (var process in Process.GetProcessesByName(name))
+                        using (process)
+                        {
+                            try { visible |= process.SessionId == current.SessionId && process.MainWindowHandle != IntPtr.Zero; }
+                            catch (InvalidOperationException) { /* The launcher exited. */ }
+                        }
+                        if (visible) return new Reply("Calculator is open.");
+                    }
+                    await Task.Delay(120, token);
+                }
+            }
+            return new Reply("Windows received the request, but I couldn't confirm a Calculator window.");
         }
         public static void Launch(string target)
         {

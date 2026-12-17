@@ -11,6 +11,7 @@ namespace Batman
         [STAThread]
         static int Main(string[] args)
         {
+            Connections.ClearEnvironmentKeys();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             string key = @"Local\BatmanAssistant." + WindowsIdentity.GetCurrent().User.Value;

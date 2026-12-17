@@ -34,6 +34,8 @@ namespace Batman
         internal readonly ComboBox Provider;
         internal readonly CheckBox Forget;
         internal readonly NumericUpDown Volume, Rate;
+        readonly Preferences sample = new Preferences();
+        readonly WindowsAudio preview;
         public SettingsDialog(Preferences p)
         {
             Text = "Batman settings"; Font = new Font("Segoe UI", 10);
@@ -46,7 +48,7 @@ namespace Batman
             Wake.Enabled = Startup.Checked;
             Startup.CheckedChanged += delegate { Wake.Enabled = Startup.Checked; };
             Narrate = Check(grid, "Speak final answers in voice sessions", p.SpeakReplies);
-            FileAccess = Check(grid, "Allow local file and installed-app commands", p.SystemAccess);
+            FileAccess = Check(grid, "Local system access (files, apps and mouse speed)", p.SystemAccess);
             Voice = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 245, AccessibleName = "Offline voice" };
             Voice.Items.Add("Windows default voice");
             try
@@ -59,6 +61,35 @@ namespace Batman
             Row(grid, "Offline voice", Voice);
             Volume = Number(grid, "Volume", 0, 100, p.Volume);
             Rate = Number(grid, "Speech rate", -10, 10, p.Rate);
+            preview = new WindowsAudio(this, sample);
+            var play = new Button { Text = "Try the voice", AutoSize = true };
+            var speechStatus = new Label { AutoSize = true, MaximumSize = new Size(250, 0) };
+            try
+            {
+                var installed = WindowsAudio.EnglishRecognizer();
+                speechStatus.Text = installed == null ? "Install English speech in Windows Settings." :
+                    "English (" + installed.Culture.Name + ") available offline";
+            }
+            catch (Exception ex) { speechStatus.Text = ex.Message; }
+            Row(grid, "Wake and command speech", speechStatus);
+            play.Click += delegate
+            {
+                preview.Reset();
+                if (play.Text == "Stop preview") { play.Text = "Try the voice"; return; }
+                sample.Volume = (int)Volume.Value;
+                sample.Rate = (int)Rate.Value;
+                sample.Voice = Voice.SelectedIndex == 0 ? "" : Voice.Text;
+                play.Text = "Stop preview";
+                Action finish = delegate { preview.Reset(); play.Text = "Try the voice"; };
+                Action<string> error = delegate(string message)
+                {
+                    finish();
+                    MessageBox.Show(this, message, "Voice preview");
+                };
+                try { preview.Speak(Desktop.Greeting, finish, error); }
+                catch (Exception ex) { error(ex.Message); }
+            };
+            Row(grid, "Local playback", play);
             Provider = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 245, AccessibleName = "Provider" };
             Provider.Items.AddRange(Connections.Names); Provider.SelectedIndex = Math.Max(0, Provider.Items.IndexOf(p.Provider));
             Row(grid, "Question provider", Provider);
@@ -82,6 +113,11 @@ namespace Batman
             var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel };
             actions.Controls.AddRange(new Control[] { save, cancel });
             Row(grid, "", actions); AcceptButton = save; CancelButton = cancel;
+        }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && preview != null) preview.Dispose();
+            base.Dispose(disposing);
         }
         static CheckBox Check(TableLayoutPanel grid, string text, bool value)
         {
@@ -120,6 +156,7 @@ namespace Batman
     internal sealed class Review : Form
     {
         readonly Timer expiry = new Timer { Interval = 24000 };
+        readonly Timer release = new Timer { Interval = 25 };
         public Review(string action)
         {
             Text = "Batman · Review action"; Font = new Font("Segoe UI", 10); StartPosition = FormStartPosition.CenterParent;
@@ -128,11 +165,30 @@ namespace Batman
                 ScrollBars = ScrollBars.Both, AccessibleName = "Proposed action" };
             var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 44, FlowDirection = FlowDirection.RightToLeft };
             var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
-            var allow = new Button { Text = "Allow once", DialogResult = DialogResult.OK, AutoSize = true };
+            var allow = new Button { Text = "Allow once (Ctrl+Shift+Enter)", DialogResult = DialogResult.OK, AutoSize = true };
             buttons.Controls.AddRange(new Control[] { cancel, allow }); Controls.Add(details); Controls.Add(buttons);
             CancelButton = cancel; Shown += delegate { cancel.Focus(); expiry.Start(); };
             expiry.Tick += delegate { DialogResult = DialogResult.Cancel; Close(); };
+            release.Tick += delegate
+            {
+                if (!ContainsFocus) { release.Stop(); return; }
+                if (ModifierKeys == Keys.None && !Input.Held(Keys.Enter))
+                {
+                    release.Stop();
+                    DialogResult = DialogResult.OK;
+                }
+            };
         }
-        protected override void Dispose(bool disposing) { if (disposing) expiry.Dispose(); base.Dispose(disposing); }
+        protected override bool ProcessCmdKey(ref Message msg, Keys keys)
+        {
+            if (keys != (Keys.Control | Keys.Shift | Keys.Enter)) return base.ProcessCmdKey(ref msg, keys);
+            if (ContainsFocus) release.Start();
+            return true;
+        }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { expiry.Dispose(); release.Dispose(); }
+            base.Dispose(disposing);
+        }
     }
 }

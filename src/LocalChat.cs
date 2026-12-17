@@ -72,7 +72,7 @@ namespace Batman
             if (answer == null || !result.TryGetValue("done", out done) || !Object.Equals(done, true) ||
                 !answer.TryGetValue("content", out content) || String.IsNullOrWhiteSpace(content as string))
                 throw new IOException("Ollama returned an incomplete answer.");
-            return new Reply((string)content);
+            return Reply.Completed((string)content);
         }
         public static string CaptureBase64()
         {

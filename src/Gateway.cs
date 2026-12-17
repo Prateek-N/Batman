@@ -15,6 +15,12 @@ namespace Batman
     internal static class Connections
     {
         public static readonly string[] Names = { "Local Ollama", "OpenRouter", "Vercel AI Gateway", "DeepSeek", "OpenAI-compatible" };
+        public static void ClearEnvironmentKeys()
+        {
+            foreach (string variable in new[] { "OPENROUTER_API_KEY", "AI_GATEWAY_API_KEY", "DEEPSEEK_API_KEY",
+                "BATMAN_CUSTOM_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "TRUSTEDROUTER_API_KEY" })
+                Environment.SetEnvironmentVariable(variable, null, EnvironmentVariableTarget.Process);
+        }
         public static Uri Root(string provider, string custom)
         {
             string address;
@@ -83,7 +89,7 @@ namespace Batman
                     if (message == null || !choice.TryGetValue("finish_reason", out raw) || !Object.Equals(raw, "stop") ||
                         !message.TryGetValue("content", out raw) || String.IsNullOrWhiteSpace(raw as string))
                         throw new IOException("The provider returned an incomplete answer.");
-                    return new Reply((string)raw);
+                    return Reply.Completed((string)raw);
                 }
             }
         }

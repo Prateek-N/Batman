@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Drawing;
+using System.Text;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -44,12 +44,19 @@ namespace Batman
                 Case("Stop retires a task even if its provider completes late", Cancellation);
                 Case("Speech and microphone faults preserve captions and typed input", Faults);
                 Case("Store and replay validated workflows", Workflow);
+                Case("Parameter binding, input review and interrupted workflows", Parameters);
+                if (args.Contains("--cross-volume")) Case("Verified move across two fixed drives", CrossVolume);
                 Case("File review, Unicode, collisions and cancellation", FileCommands);
+                Case("Recoverable file edits, recycling, restore and named stream handling", Recovery);
+                Case("System access, setting review, undo and private session receipts", SystemOperations);
                 Case("Reject alternate streams, relative paths and device names", Paths);
                 Case("Local model preflight, image consent and final answers", Chat);
                 Case("API root validation and per-user credential isolation", Credentials);
+                Case("Gateway URL, bearer key, completed and truncated responses", ModelGateway);
                 Case("Tray window starts in text mode and closes cleanly", Window);
                 if (args.Contains("--speech")) Case("Installed offline recognizer reads synthesized wake and command audio", Speech);
+                if (args.Contains("--voice-desktop")) Case("Hidden bar, acoustic wake, audible WAV replies, Calculator window and spoken Stop",
+                    () => VoiceDesktop.Exercise(scratch));
             }
             finally { Directory.Delete(scratch, true); }
             Console.WriteLine(passed + " passed, " + failed + " failed.");
@@ -142,6 +149,44 @@ namespace Batman
             Check(launches.Count == 3, "Dispatched after Stop");
             run("delete workflow morning"); Check(run("list workflows").Text.Contains("No saved"), "Delete");
         }
+        static void Parameters()
+        {
+            var sent = new List<string>();
+            Func<string,bool,string> input = delegate(string step, bool finding)
+            {
+                sent.Add(step);
+                return finding ? "Changed window" : null;
+            };
+            Func<string,Reply> run = command => Workflows.Run(command, false, sent.Add, CancellationToken.None, input).GetAwaiter().GetResult();
+            run("save workflow find-text [\"find on page\",\"type {{query}}\",\"open calculator\"]");
+            run("run workflow find-text");
+            run("run workflow find-text with {\"query\":\"bad\\nline\"}");
+            Check(sent.Count == 0, "Bad workflow arguments dispatched an early step");
+            Check(run("run workflow find-text with ferry tickets").Text.Contains("Changed window"), "Target loss ignored");
+            Check(sent.SequenceEqual(new[] { "find on page", "type ferry tickets" }), "Unexpected dependent action");
+            sent.Clear();
+            run("save workflow message [\"type {{name}} {{other}}\"]");
+            run("run workflow message with {\"name\":\"{{other}}\", \"other\":\"Bill $1!\"}");
+            Check(sent.SequenceEqual(new[] { "type {{other}} Bill $1!" }), "Values must be literal");
+            string file = File.ReadAllText(Path.Combine(Storage.Root, "workflows.json"));
+            Check(!file.Contains("ferry tickets") && !file.Contains("Bill"), "Arguments leaked to disk");
+        }
+        static void CrossVolume()
+        {
+            string root = Path.GetFullPath("out");
+            Check(Path.GetPathRoot(root) != Path.GetPathRoot(scratch), "Use a working drive different from TEMP.");
+            string source = Path.Combine(scratch, "transfer.txt");
+            string dest = Path.Combine(root, "test-" + Guid.NewGuid().ToString("N") + ".txt");
+            string content = new string('x', 300000) + " end";
+            File.WriteAllText(source, content);
+            try
+            {
+                var result = Files.Run("move file \"" + source + "\" to \"" + dest + "\"", true,
+                    details => details.Contains(source) && details.Contains(dest), CancellationToken.None).GetAwaiter().GetResult();
+                Check(!File.Exists(source) && File.ReadAllText(dest) == content, result.Text);
+            }
+            finally { if (File.Exists(dest)) File.Delete(dest); }
+        }
         static void FileCommands()
         {
             string folder = Path.Combine(scratch, "旅行"), source = Path.Combine(scratch, "note.txt");
@@ -164,6 +209,50 @@ namespace Batman
             var cts = new CancellationTokenSource();
             Throws<OperationCanceledException>(() => Files.Run(copy, true, d => { cts.Cancel(); return true; }, cts.Token).GetAwaiter().GetResult());
             Check(!File.Exists(dest), "Cancelled copy committed");
+        }
+        static void Recovery()
+        {
+            string path = Path.Combine(scratch, "edit.txt");
+            string quoted = "\"" + path + "\"";
+            File.WriteAllText(path, "original", Encoding.UTF8);
+            Func<string,bool,Reply> run = (verb, allow) => Files.Run(verb + " file " + quoted, true,
+                prompt => allow || prompt.StartsWith("Open this file"), CancellationToken.None,
+                (name, text) => text + " edited").GetAwaiter().GetResult();
+            run("edit", false);
+            Check(File.ReadAllText(path) == "original" && !File.Exists(path + ".batman-backup"), "Declined edit persisted");
+            run("edit", true);
+            Check(File.ReadAllText(path) == "original edited" && File.ReadAllText(path + ".batman-backup") == "original", "Edit or backup");
+            run("recycle", false); Check(File.Exists(path), "Declined recycle persisted");
+            run("recycle", true); Check(!File.Exists(path) && File.Exists(path + ".batman-recycled"), "Recoverable rename");
+            File.WriteAllText(path, "collision");
+            run("restore", true); Check(File.ReadAllText(path) == "collision", "Restore overwrote a different file");
+            File.Delete(path);
+            run("restore", true); Check(File.ReadAllText(path) == "original edited", "Restore");
+            string dest = path + ".copy";
+            using (var handle = LocalPath.CreateFile(path + ":extra", 0x40000000, 0, IntPtr.Zero, 1, 0x80, IntPtr.Zero))
+                Check(!handle.IsInvalid, "Could not create a named stream");
+            var result = Files.Run("copy file " + quoted + " to \"" + dest + "\"", true, d => true, CancellationToken.None).Result;
+            Check(result.Text.Contains("additional data streams") && !File.Exists(dest), "Dropped a named stream");
+        }
+        static void SystemOperations()
+        {
+            int speed = 7;
+            var system = new SystemAccess(() => speed, v => speed = v);
+            Func<string,bool,bool,Reply> run = (cmd, enabled, approve) =>
+                system.Run(cmd, enabled, detail => approve, null, CancellationToken.None).GetAwaiter().GetResult();
+            run("set mouse speed 12", false, true);
+            run("set mouse speed 12", true, false);
+            run("set mouse speed 30", true, true);
+            Check(speed == 7, "Denied, invalid or disabled operation ran");
+            run("set mouse speed 12", true, true);
+            Check(speed == 12, "Approved change");
+            run("undo mouse speed", true, true);
+            Check(speed == 7, "Undo failed");
+            run("create folder \"" + Path.Combine(scratch, "private-folder") + "\"", true, false);
+            string history = run("system history", true, false).Text;
+            Check(history.Contains("Cancelled") && history.Contains("Completed") && !history.Contains("private-folder"), "Receipt disclosure");
+            run("clear system history", true, false);
+            Check(!run("system history", true, false).Text.Contains("Completed"), "History retained");
         }
         static void Paths()
         {
@@ -205,6 +294,31 @@ namespace Batman
                 window.FullStop(); window.Hide();
             }
             SynchronizationContext.SetSynchronizationContext(null);
+        }
+        sealed class FakeGateway : HttpMessageHandler
+        {
+            public string Finish = "stop";
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+            {
+                Check(request.RequestUri.AbsoluteUri == "https://example.com/private/v1/chat/completions", "Custom path lost");
+                Check(request.Headers.Authorization.ToString() == "Bearer synthetic", "Wrong token");
+                var body = new { choices = new[] { new { finish_reason = Finish, message = new { content = "open calculator" } } } };
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
+                    Content = new StringContent(new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(body))
+                });
+            }
+        }
+        static void ModelGateway()
+        {
+            var server = new FakeGateway();
+            using (var client = new Gateway(server))
+            {
+                var root = Connections.Root("OpenAI-compatible", "https://example.com/private/v1");
+                Func<Reply> ask = () => client.Ask(root, "test", "synthetic", "example", null, CancellationToken.None).GetAwaiter().GetResult();
+                Check(ask().Text == "open calculator", "Provider text lost");
+                server.Finish = "length";
+                Throws<IOException>(() => ask());
+            }
         }
         static void Credentials()
         {

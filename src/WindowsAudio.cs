@@ -7,13 +7,21 @@ using System.Windows.Forms;
 
 namespace Batman
 {
-    internal sealed class WindowsAudio : IAudio
+    internal class WindowsAudio : IAudio
     {
         readonly Control owner;
         readonly Preferences settings;
         SpeechRecognitionEngine mic;
         SpeechSynthesizer speaker;
         public WindowsAudio(Control owner, Preferences settings) { this.owner = owner; this.settings = settings; }
+        protected virtual void ConnectInput(SpeechRecognitionEngine engine, bool wakeOnly)
+        {
+            engine.SetInputToDefaultAudioDevice();
+        }
+        protected virtual void ConnectOutput(SpeechSynthesizer synth, string text)
+        {
+            synth.SetOutputToDefaultAudioDevice();
+        }
         internal static Grammar MakeGrammar(CultureInfo culture, bool wakeOnly)
         {
             var commands = Desktop.Commands.Concat(Input.Phrases).Concat(new[] { "stop", "stop listening", "go to sleep",
@@ -60,7 +68,7 @@ namespace Batman
             {
                 Post(delegate { if (engine == mic) failed(e.Error == null ? "Microphone stopped. Choose Listen to reconnect." : e.Error.Message); });
             };
-            engine.SetInputToDefaultAudioDevice();
+            ConnectInput(engine, wakeOnly);
             engine.RecognizeAsync(RecognizeMode.Multiple);
         }
         public void Speak(string words, Action finished, Action<string> failed)
@@ -78,13 +86,18 @@ namespace Batman
                     if (e.Error != null) failed("Playback failed. " + e.Error.Message); else finished();
                 });
             };
-            synth.SetOutputToDefaultAudioDevice();
+            ConnectOutput(synth, words);
             synth.SpeakAsync(words);
         }
         public void Reset()
         {
             var engine = mic; mic = null;
-            if (engine != null) { try { engine.RecognizeAsyncCancel(); } finally { engine.Dispose(); } }
+            if (engine != null)
+            {
+                try { engine.RecognizeAsyncCancel(); }
+                catch (InvalidOperationException) { /* The device already stopped. */ }
+                finally { engine.Dispose(); }
+            }
             var synth = speaker; speaker = null;
             if (synth != null) { try { synth.SpeakAsyncCancelAll(); } finally { synth.Dispose(); } }
         }
