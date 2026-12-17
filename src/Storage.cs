@@ -36,11 +36,12 @@ namespace Batman
         public int Volume { get; set; }
         public int Rate { get; set; }
         public bool SpeakReplies { get; set; }
+        public bool SaveDiagnostics { get; set; }
         public bool WakeAtLogin { get; set; }
         public bool SystemAccess { get; set; }
         public string Model { get; set; }
         public string Provider { get; set; }
         public string ApiRoot { get; set; }
-        public Preferences() { Volume = 85; SpeakReplies = true; Model = ""; Provider = Connections.Names[0]; }
+        public Preferences() { Volume = 85; SpeakReplies = true; SaveDiagnostics = true; Model = ""; Provider = Connections.Names[0]; }
     }
 }

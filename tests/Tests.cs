@@ -39,6 +39,8 @@ namespace Batman
             try
             {
                 Case("Whole-phrase local routing and launch failures", Commands);
+                Case("Spoken launch aliases and confidence boundaries", LaunchPhrases);
+                Case("Voice log redaction, rotation, disable and clear", Diagnostics);
                 Case("Wake, one greeting, single-breath tail and stale callbacks", Wake);
                 Case("Sleep, full Stop, timeout and unclear speech", Lifecycle);
                 Case("Stop retires a task even if its provider completes late", Cancellation);
@@ -54,7 +56,11 @@ namespace Batman
                 Case("API root validation and per-user credential isolation", Credentials);
                 Case("Gateway URL, bearer key, completed and truncated responses", ModelGateway);
                 Case("Tray window starts in text mode and closes cleanly", Window);
-                if (args.Contains("--speech")) Case("Installed offline recognizer reads synthesized wake and command audio", Speech);
+                if (args.Contains("--speech"))
+                {
+                    Case("Installed offline recognizer reads synthesized wake and command audio", Speech);
+                    Case("Quiet speech and silence through the Windows command grammar", QuietSpeech);
+                }
                 if (args.Contains("--voice-desktop")) Case("Hidden bar, acoustic wake, audible WAV replies, Calculator window and spoken Stop",
                     () => VoiceDesktop.Exercise(scratch));
             }
@@ -66,11 +72,53 @@ namespace Batman
         {
             string target = null;
             foreach (string cmd in Desktop.Commands)
-                Check(Desktop.Execute(cmd, p => target = p) != null, cmd);
+            {
+                try { Check(Desktop.Execute(cmd, p => target = p) != null, cmd); }
+                catch (FileNotFoundException)
+                {
+                    Check(cmd == "open browser" || SpokenCommands.Programs.ContainsKey(cmd.Substring(5)), "Missing built-in " + cmd);
+                }
+            }
             Desktop.Execute("  Open   Calculator ", p => target = p);
             Check(target == Path.Combine(Environment.SystemDirectory, "calc.exe"), "Wrong Calculator target");
             Check(Desktop.Execute("don't open calculator", p => { throw new Exception(); }) == null, "Substring matched");
             Throws<IOException>(() => Desktop.Execute("open calculator", p => { throw new IOException(); }));
+        }
+        static void LaunchPhrases()
+        {
+            Check(SpokenCommands.Canonical("Could you please open the calculator?") == "open calculator", "Polite phrase");
+            Check(SpokenCommands.Canonical("Launch Google Chrome for me") == "open chrome", "Browser alias");
+            Check(SpokenCommands.Canonical("open visual studio code") == "open vs code", "Editor alias");
+            Check(SpokenCommands.Canonical("Start file explorer please") == "open files", "Files alias");
+            foreach (var words in new[] { "don't open chrome", "never launch calculator", "open chrome then click", "open cmd.exe" })
+                Check(!SpokenCommands.IsLaunch(words) && Desktop.Execute(words, p => { throw new Exception(); }) == null, words);
+            Check(WindowsAudio.Threshold(false, true, "open Chrome") < 0.60f, "Launch too strict");
+            Check(WindowsAudio.Threshold(false, false, "open Chrome") == 0.65f, "Dictation threshold changed");
+            Check(WindowsAudio.Threshold(false, true, "click 2") == 0.65f, "Other action threshold changed");
+            Check(WindowsAudio.Threshold(true, true, "hello batman open calculator") == 0.78f, "Wake threshold changed");
+            var f = new Fixture();
+            f.Session.Manual();
+            f.Audio.Reject();
+            f.Audio.Heard("please launch the calculator");
+            Check(f.Requests.SequenceEqual(new[] { "open calculator" }), "Retry failed to route once");
+        }
+        static void Diagnostics()
+        {
+            var log = new VoiceLog();
+            log.Clear();
+            foreach (string words in new[] { "ask private-token", "open private-token", "type private-token", "hello batman private-token" })
+                log.Write(VoiceLog.Command(words));
+            log.Write(VoiceLog.Command("please open google chrome"));
+            string records = log.Read();
+            Check(!records.Contains("private-token") && records.Contains("open chrome"), "Raw dictation in log");
+            log.Enabled = false;
+            log.Write("hidden");
+            Check(log.Read() == records, "Opt out failed");
+            log.Enabled = true;
+            for (int i = 0; i < 3; i++) log.Write(new string('x', 262144));
+            Check(!log.Read().Contains("open chrome"), "Rotation failed");
+            log.Clear();
+            Check(log.Read() == "", "Clear failed");
         }
         sealed class FakeAudio : IAudio
         {
@@ -112,7 +160,9 @@ namespace Batman
         static void Lifecycle()
         {
             var f = new Fixture(); f.Session.Arm(); f.Audio.Heard("hello batman"); f.Audio.Done();
-            f.Audio.Reject(); f.Audio.Done(); f.Audio.Reject(); Check(f.Session.State == Phase.Waiting, "Second miss");
+            f.Audio.Reject();
+            Check(f.Session.State == Phase.Listening && f.Audio.Said.Count == 1, "Retry spoke over the next attempt");
+            f.Audio.Reject(); Check(f.Session.State == Phase.Waiting, "Second miss");
             f.Session.Manual(); f.Session.Timeout(); Check(f.Session.State == Phase.Waiting, "Timeout");
             f.Session.Manual(); f.Audio.Heard("go to sleep"); Check(f.Session.State == Phase.Waiting, "Sleep");
             f.Audio.Heard("hello batman"); var stale = f.Audio.Done; f.Session.Stop(); stale();
@@ -291,6 +341,13 @@ namespace Batman
                 IntPtr handle = window.Handle;
                 window.Show(); Application.DoEvents();
                 Check(handle != IntPtr.Zero && window.Visible, "Command bar failed to open");
+                var button = window.Controls.OfType<TableLayoutPanel>().Single().Controls.OfType<FlowLayoutPanel>()
+                    .SelectMany(row => row.Controls.OfType<Button>()).Single(control => control.Text == "Logs");
+                button.PerformClick();
+                Application.DoEvents();
+                var viewer = window.OwnedForms.OfType<LogWindow>().Single();
+                Check(viewer.Controls.OfType<TextBox>().Single().Text.Contains("started"), "Voice log window is empty");
+                viewer.Close();
                 window.FullStop(); window.Hide();
             }
             SynchronizationContext.SetSynchronizationContext(null);
@@ -331,12 +388,41 @@ namespace Batman
             Check(!File.ReadAllText(Path.Combine(Storage.Root, "credentials.json")).Contains("synthetic-secret"), "Unencrypted storage");
             Connections.SaveKey(first, ""); Check(Connections.ReadKey(first) == "", "Removal");
         }
+        static void QuietSpeech()
+        {
+            var info = WindowsAudio.EnglishRecognizer();
+            string wav = Path.Combine(scratch, "quiet.wav");
+            using (var synth = new SpeechSynthesizer())
+            {
+                synth.Volume = 15;
+                synth.SetOutputToWaveFile(wav);
+                synth.Speak("open calculator");
+            }
+            using (var engine = new SpeechRecognitionEngine(info))
+            {
+                engine.LoadGrammar(WindowsAudio.MakeGrammar(info.Culture, false));
+                engine.LoadGrammar(new DictationGrammar { Weight = 0.2f, Name = "dictation" });
+                engine.SetInputToWaveFile(wav);
+                var result = engine.Recognize(TimeSpan.FromSeconds(4));
+                Check(result != null && SpokenCommands.Canonical(result.Text) == "open calculator" &&
+                    result.Confidence >= WindowsAudio.Threshold(false, result.Grammar.Name == "commands", result.Text),
+                    "Quiet launch failed");
+                var format = new System.Speech.AudioFormat.SpeechAudioFormatInfo(16000,
+                    System.Speech.AudioFormat.AudioBitsPerSample.Sixteen, System.Speech.AudioFormat.AudioChannel.Mono);
+                using (var silence = new MemoryStream(new byte[32000]))
+                {
+                    engine.SetInputToAudioStream(silence, format);
+                    Check(engine.Recognize(TimeSpan.FromSeconds(2)) == null, "Silence triggered a command");
+                }
+            }
+        }
         static void Speech()
         {
             var info = WindowsAudio.EnglishRecognizer();
             Check(info != null, "Install a Windows English recognizer for this test.");
             using (var synth = new SpeechSynthesizer())
-            foreach (var text in new[] { Desktop.Wake, "open calculator", "hello batman open calculator" })
+            foreach (var text in new[] { Desktop.Wake, "open calculator", "hello batman open calculator",
+                "please open google chrome", "open file explorer", "launch notepad", "open visual studio code", "open microsoft edge" })
             {
                 string wav = Path.Combine(scratch, "speech.wav");
                 synth.SetOutputToWaveFile(wav); synth.Speak(text); synth.SetOutputToNull();
@@ -345,7 +431,9 @@ namespace Batman
                     bool wake = text.StartsWith(Desktop.Wake); engine.LoadGrammar(WindowsAudio.MakeGrammar(info.Culture, wake));
                     engine.SetInputToWaveFile(wav);
                     var result = engine.Recognize(TimeSpan.FromSeconds(5));
-                    Check(result != null && result.Text == text && result.Confidence >= (wake ? 0.78f : 0.65f), "Missed " + text);
+                    Check(result != null && SpokenCommands.Canonical(result.Text) == SpokenCommands.Canonical(text) &&
+                        result.Confidence >= WindowsAudio.Threshold(wake, true, text),
+                        "Missed " + text + (result == null ? " (rejected)" : " heard " + result.Text + " " + result.Confidence));
                 }
             }
         }

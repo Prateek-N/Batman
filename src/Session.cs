@@ -35,6 +35,7 @@ namespace Batman
         readonly Action<Phase> showState;
         readonly Action<string> showText;
         readonly Func<bool> narrate;
+        readonly VoiceLog log;
         CancellationTokenSource operation;
         long generation;
         bool armed;
@@ -43,11 +44,12 @@ namespace Batman
         public bool Armed { get { return armed; } }
 
         public Session(IAudio audio, Func<string, bool, CancellationToken, Task<Reply>> dispatch,
-            Action<Phase> showState, Action<string> showText, Func<bool> narrate)
+            Action<Phase> showState, Action<string> showText, Func<bool> narrate, VoiceLog log = null)
         {
             this.audio = audio; this.dispatch = dispatch; this.showState = showState;
-            this.showText = showText; this.narrate = narrate;
+            this.showText = showText; this.narrate = narrate; this.log = log;
         }
+        void Trace(string message) { if (log != null) log.Write(message); }
 
         long Enter(Phase state)
         {
@@ -69,12 +71,19 @@ namespace Batman
         public event Action Stopped;
         public void Stop()
         {
+            if (State != Phase.Off) Trace("Stopped during " + State);
             armed = false;
             Enter(Phase.Off);
             if (Stopped != null) Stopped();
         }
         public void Sleep() { if (armed) Listen(true); else Enter(Phase.Off); }
-        public void Timeout() { if (State == Phase.Listening) Sleep(); }
+        public void Timeout()
+        {
+            if (State != Phase.Listening) return;
+            Trace("Command timed out after 15 seconds without a result");
+            if (misses > 0) showText("Listening timed out. Check the mic level and the default input in Windows sound settings.");
+            Sleep();
+        }
 
         void Listen(bool wake)
         {
@@ -96,11 +105,23 @@ namespace Batman
                 }, delegate
                 {
                     if (id != generation || wake) return;
-                    if (++misses >= 2) { Sleep(); return; }
-                    Say("Please say the command again.", Phase.Speaking, delegate { Listen(false); });
+                    if (++misses >= 2)
+                    {
+                        Trace("Second miss · ending turn");
+                        showText("Two attempts missed. Check Logs and the default Windows microphone. You can type the command above.");
+                        Sleep();
+                        return;
+                    }
+                    Trace("First miss · listening for one retry");
+                    showText("Try a short command like “open calculator” or “open Chrome”.");
+                    Listen(false);
                 }, delegate(string error) { Fail(id, error); });
             }
-            catch (Exception ex) { Fail(id, "Microphone unavailable. " + ex.Message); }
+            catch (Exception ex)
+            {
+                Trace("Microphone unavailable · " + VoiceLog.Error(ex));
+                Fail(id, "Microphone unavailable. " + ex.Message);
+            }
         }
         void Say(string text, Phase phase, Action next)
         {
@@ -111,14 +132,20 @@ namespace Batman
                 audio.Speak(text, delegate { if (id == generation) next(); },
                     delegate(string error) { Fail(id, text + Environment.NewLine + error); });
             }
-            catch (Exception ex) { Fail(id, text + Environment.NewLine + "Speech unavailable. " + ex.Message); }
+            catch (Exception ex)
+            {
+                Trace("Speech unavailable · " + VoiceLog.Error(ex));
+                Fail(id, text + Environment.NewLine + "Speech unavailable. " + ex.Message);
+            }
         }
         public void Preview() { Say(Desktop.Greeting, Phase.Speaking, Sleep); }
 
         public async void Submit(string input, bool voice)
         {
+            input = SpokenCommands.Canonical(input);
             string cmd = Desktop.Normalize(input);
             if (cmd.Length == 0) return;
+            Trace((voice ? "Voice" : "Typed") + " request · " + VoiceLog.Command(input));
             if (cmd == "stop" || cmd == "stop listening") { Stop(); showText("Stopped."); return; }
             if (cmd == "go to sleep") { Sleep(); showText("Session ended."); return; }
             misses = 0;
@@ -127,7 +154,12 @@ namespace Batman
             Reply reply;
             try { reply = await dispatch(input, voice, operation.Token); }
             catch (OperationCanceledException) { if (id == generation) Sleep(); return; }
-            catch (Exception ex) { reply = new Reply("Request failed. " + ex.Message); }
+            catch (Exception ex)
+            {
+                if (id != generation) return;
+                Trace("Request failed · " + VoiceLog.Error(ex));
+                reply = new Reply("Request failed. " + ex.Message);
+            }
             if (id != generation) return;
             if (voice && narrate() && !reply.Private)
                 Say(reply.Text, Phase.Speaking, delegate { Listen(false); });

@@ -107,7 +107,8 @@ namespace Batman
             ApiRoot.TextChanged += delegate { ApiKey.Clear(); Forget.Checked = false; };
             var devices = new Button { Text = "Windows sound devices", AutoSize = true };
             devices.Click += delegate { try { Desktop.Launch("ms-settings:sound"); } catch (Exception ex) { MessageBox.Show(this, ex.Message); } };
-            Row(grid, "Default mic and output", devices);
+            Row(grid, "Default mic", new Label { AutoSize = true, MaximumSize = new Size(245, 0), Text = WindowsAudio.DefaultInput() });
+            Row(grid, "Input and output", devices);
             var actions = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight };
             var save = new Button { Text = "Save", DialogResult = DialogResult.OK };
             var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel };

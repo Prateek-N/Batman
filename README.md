@@ -23,11 +23,27 @@ The build uses the Windows .NET Framework compiler and assemblies. You can also 
 
 Choose **Use text only** to type without microphone capture. **Try the voice** plays the greeting locally. **Listen** starts a command session directly. The command window times out after 15 seconds. **Settings** controls the installed voice, rate, volume, spoken replies, local system access and provider. Starting in the tray at login has a separate opt-in for the microphone. Closing the bar hides it. Open it from the tray or use the registered shortcut shown there. Choose **Quit** from the tray to exit.
 
+## Troubleshoot voice commands
+
+Select **Listen** to test a command directly. Watch the input name and level meter while you speak. The blue line shows partial words, then the final transcript and recognition score. Batman highlights each word of its own reply during playback. If recognition fails, the bar gives one silent retry and ends the turn after the second miss.
+
+| What you see | What to check |
+| --- | --- |
+| The meter stays flat | Open **Settings → Windows sound devices**. Select your preferred input, check its mute switch and choose **Listen** again. |
+| **Rejected** or **No match** | Windows declined the audio. Try a short phrase after the bar says Listening. |
+| **Uncertain** | The score fell below Batman’s threshold. A fixed launch phrase needs 45%, ordinary dictation and other commands need 65%, and wake detection needs 78%. |
+| Correct words but no app | Open **Logs** to see whether the command matched, Windows accepted the launch, or lookup failed. Try typing the same command to isolate the launcher. |
+
+**Logs** opens live, timestamped diagnostics for the recognizer, microphone peaks, retries, command routing, launch results and speech output. Choose **Copy logs**, **Open folder** or **Clear logs** there. Turn off **Save local diagnostics** to stop logging. The current log is `%LOCALAPPDATA%\BatmanAssistant\voice.log`. One previous file is kept when it reaches 256 KiB. Logs include recognized built-in command names. Audio, free-form transcripts, file contents and model replies stay out of these logs.
+
 ## Commands
 
 | Request | Result |
 | --- | --- |
 | `open calculator`, `open notes`, `open downloads`, `open sound settings` | Launch a built-in Windows target. |
+| `please open Google Chrome`, `launch Edge`, `start VS Code`, `open Word`, `open Excel`, `open browser` | Resolve a registered app or the default browser. |
+| `open ChatGPT`, `open Claude`, `open Cursor`, `open Clock`, `open Teams` | Launch a known Windows application ID when installed. |
+| `open YouTube`, `open Google` | Open the corresponding website in the default browser. |
 | `open installed app chrome` | Resolve a registered desktop executable from Windows App Paths and review its full path before launch. Requires local system access. |
 | `show numbers`, `click 2`, `hide numbers` | Number eligible buttons in the last active application. Review and invoke a current button once. Numbers expire after 20 seconds. |
 | `point to the Search button`, `label Look here` | Mark a unique accessible button or show a temporary label at the pointer. |

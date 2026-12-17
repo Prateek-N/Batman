@@ -70,6 +70,12 @@ namespace Batman
                     throw new Exception("Wake, command or Stop failed. Last caption: " + caption.Text);
                 if (!devices.spoken.SequenceEqual(new[] { Desktop.Greeting, "Calculator is open." }))
                     throw new Exception("Unexpected narration. " + String.Join(" / ", devices.spoken));
+                var transcript = fields.OfType<Label>().Single(label => label.AccessibleName == "Speech transcript");
+                if (!transcript.Text.Contains("stop listening") || !transcript.Text.Contains("%"))
+                    throw new Exception("Missing speech caption or recognition score.");
+                string log = devices.Log.Read();
+                foreach (string entry in new[] { "Voice request · open calculator", "Calculator window · Completed", "Speech output finished" })
+                    if (!log.Contains(entry)) throw new Exception("Missing log event " + entry);
                 for (int i = 1; i <= devices.spoken.Count; i++)
                     if (new FileInfo(devices.OutputFile(i)).Length <= 44) throw new Exception("No synthesized speech.");
             }

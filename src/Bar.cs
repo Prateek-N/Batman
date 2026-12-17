@@ -15,6 +15,9 @@ namespace Batman
     {
         const string Guide = "Local commands\r\n" +
             "open calculator · open notes · open downloads · open sound settings\r\n" +
+            "open Chrome · launch Edge · open VS Code · open Word · open Excel · open Teams · open WhatsApp · open browser\r\n" +
+            "open ChatGPT · open Claude · open Clock · open Cursor · open Snipping Tool · open Microsoft Store\r\n" +
+            "open YouTube · open Google · open File Explorer · open Paint · open Task Manager\r\n" +
             "what time is it · screenshot · go to sleep · stop listening\r\n\r\n" +
             "Accessible buttons in the last active window\r\nshow numbers · click 2 · hide numbers · point to the Search button · label Look here\r\n\r\n" +
             "Reviewed input\r\nnew tab · find on page · page down · scroll up · type literal text (Notepad or Word)\r\n\r\n" +
@@ -36,6 +39,10 @@ namespace Batman
         readonly SystemAccess systemAccess = new SystemAccess();
         readonly Batman.Controls targets = new Batman.Controls();
         readonly Label status = new Label(), sharing = new Label();
+        readonly Label transcript = new Label();
+        readonly ProgressBar micLevel = new ProgressBar();
+        readonly VoiceLog log = new VoiceLog();
+        LogWindow logs;
         readonly TextBox entry = new TextBox(), output = new TextBox();
         readonly NotifyIcon tray = new NotifyIcon();
         readonly Timer silence = new Timer { Interval = 15000 };
@@ -67,7 +74,7 @@ namespace Batman
 
         public Bar(bool login) : this(login, (owner, settings) => new WindowsAudio(owner, settings)) { }
 
-        internal Bar(bool login, Func<Control, Preferences, IAudio> makeAudio)
+        internal Bar(bool login, Func<Control, Preferences, WindowsAudio> makeAudio)
         {
             SetProcessDPIAware();
             prefs = Storage.Load<Preferences>("settings.json");
@@ -75,11 +82,13 @@ namespace Batman
             Font = new Font("Segoe UI", 10); BackColor = Color.FromArgb(24, 27, 33); ForeColor = Color.WhiteSmoke;
             TopMost = true; StartPosition = FormStartPosition.Manual; ShowInTaskbar = false;
             MaximizeBox = false;
-            ClientSize = new Size(550, 268); MinimumSize = new Size(450, 285);
+            ClientSize = new Size(630, 356); MinimumSize = new Size(485, 385);
             Rectangle work = Screen.PrimaryScreen.WorkingArea;
             Location = new Point(work.Left + Math.Max(0, (work.Width - Width) / 2), work.Top + 18);
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Padding = new Padding(12, 6, 12, 10) };
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 8, Padding = new Padding(12, 6, 12, 10) };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -87,8 +96,18 @@ namespace Batman
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             Controls.Add(layout);
+            var header = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, Margin = Padding.Empty };
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             status.AutoSize = true; status.Padding = new Padding(0, 4, 0, 6);
-            status.ForeColor = Color.FromArgb(255, 214, 112); layout.Controls.Add(status);
+            status.ForeColor = Color.FromArgb(255, 214, 112);
+            micLevel.AccessibleName = "Command microphone level";
+            micLevel.Size = new Size(100, 10);
+            micLevel.Anchor = AnchorStyles.Right;
+            micLevel.Visible = false;
+            header.Controls.Add(status);
+            header.Controls.Add(micLevel);
+            layout.Controls.Add(header);
             var line = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Top, ColumnCount = 2, Margin = Padding.Empty };
             line.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); line.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             entry.Anchor = AnchorStyles.Left | AnchorStyles.Right; entry.AccessibleName = "Type a command or question"; entry.MaxLength = 5000;
@@ -101,11 +120,23 @@ namespace Batman
             var actions = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Margin = Padding.Empty };
             wake = Button("Enable hello batman", delegate { if (!locked) { onboarding.Visible = false; session.Arm(); } });
             actions.Controls.AddRange(new Control[] { wake, Button("Listen", delegate { if (!locked) session.Manual(); }),
-                Button("Stop", FullStop), Button("Settings", Settings), Button("Commands", delegate { ReplyText(Guide); }) });
+                Button("Stop", FullStop), Button("Settings", Settings), Button("Commands", delegate { ReplyText(Guide); }),
+                Button("Logs", ShowLogs) });
             layout.Controls.Add(actions);
+            transcript.Dock = DockStyle.Fill;
+            transcript.Height = 46;
+            transcript.Padding = new Padding(6, 3, 6, 3);
+            transcript.BackColor = Color.FromArgb(38, 43, 51);
+            transcript.ForeColor = Color.FromArgb(161, 223, 234);
+            transcript.AutoEllipsis = true;
+            transcript.AccessibleName = "Speech transcript";
+            transcript.TextAlign = ContentAlignment.MiddleLeft;
+            transcript.Text = "Your speech will appear here.";
+            layout.Controls.Add(transcript);
+            layout.Controls.Add(new Label { Text = "Batman", AutoSize = true, ForeColor = status.ForeColor, Padding = new Padding(0, 4, 0, 0) });
             output.Multiline = true; output.ReadOnly = true; output.Dock = DockStyle.Fill; output.ScrollBars = ScrollBars.Vertical;
             output.BackColor = BackColor; output.ForeColor = Color.WhiteSmoke; output.BorderStyle = BorderStyle.None;
-            output.Margin = new Padding(5, 10, 3, 3);
+            output.Margin = new Padding(5, 3, 3, 3);
             output.AccessibleName = "Final answer";
             output.Text = "Type open calculator and press Enter, or enable hands-free voice.\r\nThe wake phrase uses your default microphone locally.";
             layout.Controls.Add(output);
@@ -122,13 +153,28 @@ namespace Batman
             sharing.AutoSize = true; sharing.ForeColor = Color.FromArgb(179, 190, 206); sharing.Padding = new Padding(0, 5, 0, 0);
             sharing.Font = new Font("Segoe UI", 9);
             sharing.Text = "Screen sharing off"; layout.Controls.Add(sharing);
-            session = new Session(makeAudio(this, prefs), Dispatch, ShowState, ReplyText, delegate { return prefs.SpeakReplies; });
+            log.Enabled = prefs.SaveDiagnostics;
+            log.Write("Batman " + Application.ProductVersion + " started");
+            var audio = makeAudio(this, prefs);
+            audio.Log = log;
+            audio.Transcript = text => transcript.Text = text;
+            audio.Level = level => micLevel.Value = Math.Max(0, Math.Min(100, level));
+            audio.SpeechStarted = delegate { silence.Stop(); silence.Start(); };
+            audio.SpokenWord = delegate(int offset, int count)
+            {
+                if (offset < 0 || count <= 0 || offset + count > output.TextLength) return;
+                output.HideSelection = false;
+                output.Select(offset, count);
+                output.ScrollToCaret();
+            };
+            session = new Session(audio, Dispatch, ShowState, ReplyText, delegate { return prefs.SpeakReplies; }, log);
             session.Stopped += targets.Clear;
             var menu = new ContextMenuStrip();
             var showItem = menu.Items.Add("Show command bar", null, delegate { Reveal(); });
             menu.Items.Add("Listen for hello batman", null, delegate { if (!locked && !settingsOpen && modal == null) session.Arm(); });
             menu.Items.Add("Stop", null, delegate { FullStop(); });
             menu.Items.Add("Settings", null, delegate { Settings(); });
+            menu.Items.Add("Voice logs", null, delegate { ShowLogs(); });
             menu.Items.Add("Quit", null, delegate { exiting = true; FullStop(); Close(); });
             tray.Icon = SystemIcons.Application; tray.Text = "Batman"; tray.ContextMenuStrip = menu; tray.Visible = true;
             tray.DoubleClick += delegate { Reveal(); };
@@ -169,7 +215,27 @@ namespace Batman
             if (!IsHandleCreated || IsDisposed) return;
             try { BeginInvoke(action); } catch (InvalidOperationException) { }
         }
-        void ReplyText(string text) { output.Text = text; }
+        void ReplyText(string text)
+        {
+            output.Text = text;
+            output.Select(0, 0);
+            output.ScrollToCaret();
+        }
+        void ShowLogs()
+        {
+            if (locked || modal != null) return;
+            if (logs == null || logs.IsDisposed)
+            {
+                logs = new LogWindow(log, delegate(bool enabled)
+                {
+                    prefs.SaveDiagnostics = enabled;
+                    Storage.Save("settings.json", prefs);
+                    log.Enabled = enabled;
+                });
+                logs.Show(this);
+            }
+            else { logs.Show(); logs.Activate(); }
+        }
         void SendTyped()
         {
             if (locked || settingsOpen) return;
@@ -181,11 +247,20 @@ namespace Batman
         void ShowState(Phase state)
         {
             silence.Stop();
+            if (!output.HideSelection)
+            {
+                output.HideSelection = true;
+                output.Select(0, 0);
+                output.ScrollToCaret();
+            }
+            micLevel.Value = 0;
+            micLevel.Visible = state == Phase.Listening;
+            if (state == Phase.Listening || state == Phase.Greeting) onboarding.Visible = false;
             string label;
             switch (state)
             {
                 case Phase.Waiting: label = "Waiting for hello batman · local microphone"; break;
-                case Phase.Listening: label = "Listening for a command · local microphone"; silence.Start(); break;
+                case Phase.Listening: label = "Listening · " + WindowsAudio.DefaultInput(); silence.Start(); break;
                 case Phase.Greeting: label = "Speaking greeting · microphone off"; Show(); break;
                 case Phase.Working: label = "Working · microphone off"; break;
                 case Phase.Speaking: label = "Speaking · microphone off"; break;
@@ -204,13 +279,16 @@ namespace Batman
         public void FullStop()
         {
             interruptions++; resumeWake = false; session.Stop();
+            transcript.Text = "Microphone off.";
             if (modal != null) { modal.DialogResult = DialogResult.Cancel; modal.Close(); }
             sharing.Text = "Screen sharing off"; ReplyText("Stopped.");
         }
         void SuspendSession()
         {
             if (locked) return;
-            bool restore = session.Armed; locked = true; FullStop(); systemAccess.Reset(); resumeWake = restore; Hide();
+            bool restore = session.Armed; locked = true; FullStop(); systemAccess.Reset(); resumeWake = restore;
+            if (logs != null && !logs.IsDisposed) logs.Close();
+            Hide();
         }
         void ResumeSession()
         {
@@ -318,10 +396,33 @@ namespace Batman
             if (cmd == "help" || cmd == "commands") return new Reply(Guide, true);
             if (Batman.Controls.Reserved(cmd)) return targets.Run(input, Approve);
             if (Input.Reserved(input)) return targets.Send(input, Approve);
-            if (cmd == "open calculator") return await Desktop.OpenCalculator(token);
+            if (cmd == "open calculator")
+            {
+                var result = await Desktop.OpenCalculator(token);
+                log.Write("Calculator window · " + result.Outcome);
+                return result;
+            }
             string local = Desktop.Execute(input, Desktop.Launch);
-            if (local != null) return new Reply(local);
-            if (SystemAccess.Reserved(input)) return await systemAccess.Run(input, prefs.SystemAccess, Approve, EditText, token);
+            if (local != null)
+            {
+                if (cmd.StartsWith("open ")) log.Write("Launch · " + local);
+                return new Reply(local);
+            }
+            if (cmd.StartsWith("open ") && !cmd.StartsWith("open installed app "))
+            {
+                if (!prefs.SystemAccess)
+                {
+                    log.Write("No built-in launch match · installed app lookup disabled");
+                    return new Reply("That app isn't in the built-in list. Enable Local system access in Settings to look up other installed apps.");
+                }
+                input = "open installed app " + cmd.Substring(5);
+            }
+            if (SystemAccess.Reserved(input))
+            {
+                var result = await systemAccess.Run(input, prefs.SystemAccess, Approve, EditText, token);
+                log.Write("System request · " + result.Outcome);
+                return result;
+            }
             if (Workflows.Reserved(input)) return await Workflows.Run(input, voice, Desktop.Launch, token, targets.BindWorkflow(Approve));
             if (cmd == "screenshot")
             {
@@ -342,7 +443,11 @@ namespace Batman
             string request = input.Trim();
             bool screen = cmd == "what does the message on my screen mean" || request.StartsWith("screen ", StringComparison.OrdinalIgnoreCase);
             bool ask = request.StartsWith("ask ", StringComparison.OrdinalIgnoreCase);
-            if (!screen && !ask) return new Reply("Unknown command. Choose Commands, or use ask followed by a question.");
+            if (!screen && !ask)
+            {
+                log.Write("No matching command");
+                return new Reply("Unknown command. Choose Commands, or use ask followed by a question.");
+            }
             if (ask || (screen && request.StartsWith("screen ", StringComparison.OrdinalIgnoreCase))) request = request.Substring(request.IndexOf(' ') + 1).Trim();
             try
             {
@@ -376,6 +481,7 @@ namespace Batman
             if (disposing && !disposed)
             {
                 disposed = true;
+                if (logs != null && !logs.IsDisposed) logs.Dispose();
                 SystemEvents.SessionSwitch -= SessionChanged; SystemEvents.PowerModeChanged -= PowerChanged;
                 session.Dispose(); silence.Dispose(); chat.Dispose(); gateway.Dispose(); targets.Dispose();
                 if (toggleRegistered) UnregisterHotKey(Handle, 1);
