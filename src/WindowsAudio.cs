@@ -6,6 +6,8 @@ using System.Speech.Synthesis;
 using System.Windows.Forms;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Batman
 {
@@ -15,6 +17,7 @@ namespace Batman
         readonly Preferences settings;
         SpeechRecognitionEngine mic;
         SpeechSynthesizer speaker;
+        CancellationTokenSource narration;
         public VoiceLog Log;
         public Action<string> Transcript;
         public Action<int> Level;
@@ -195,14 +198,91 @@ namespace Batman
             };
             ConnectInput(engine, wakeOnly);
             engine.RecognizeAsync(RecognizeMode.Multiple);
+            if (wakeOnly && Kokoro.Names.Contains(settings.Voice ?? Kokoro.BatmanVoice))
+                WarmGreeting(settings.Voice ?? Kokoro.BatmanVoice, settings.Rate);
             Trace((wakeOnly ? "Waiting for wake" : "Command microphone ready") + " · " + info.Culture.Name + " · " + info.Name);
         }
         string Signal(bool wake) { return wake ? "" : " · peak " + peak + "/100"; }
         public void Speak(string words, Action finished, Action<string> failed)
         {
+            string voice = settings.Voice ?? Kokoro.BatmanVoice;
+            if (Kokoro.Names.Contains(voice)) SpeakNeural(words, voice, finished, failed);
+            else SpeakWindows(words, voice, finished, failed);
+        }
+        static async void WarmGreeting(string voice, int rate)
+        {
+            try { await Task.Run(() => Kokoro.Render(Desktop.Greeting, voice, rate, 100, CancellationToken.None)); }
+            catch (Exception) { /* Actual playback reports errors and offers Windows speech. */ }
+        }
+        protected virtual void PlayVoice(short[] pcm, string words, Action<int, int> highlight, CancellationToken token)
+        {
+            VoiceOutput.Play(pcm, words, highlight, token);
+        }
+        async void SpeakNeural(string words, string voice, Action finished, Action<string> failed)
+        {
+            var request = new CancellationTokenSource();
+            narration = request;
+            var token = request.Token;
+            int rate = settings.Rate, volume = settings.Volume;
+            bool started = false;
+            Trace("Speech output started · " + voice + " · " + words.Length + " characters");
+            try
+            {
+                int start = 0;
+                Task playing = Task.FromResult(true);
+                foreach (int end in Kokoro.Breaks(words))
+                {
+                    token.ThrowIfCancellationRequested();
+                    int offset = start;
+                    string part = words.Substring(start, end - start);
+                    start = end;
+                    var timer = Stopwatch.StartNew();
+                    // Render one chunk ahead while the previous one plays.
+                    var render = Task.Run(() => Kokoro.Render(part, voice, rate, volume, token), token);
+                    await Task.WhenAll(render, playing);
+                    token.ThrowIfCancellationRequested();
+                    if (!started) Trace("Kokoro ready · " + timer.ElapsedMilliseconds + " ms");
+                    started = true;
+                    Action<int, int> highlight = (index, length) => Post(delegate
+                    {
+                        if (narration == request && SpokenWord != null) SpokenWord(offset + index, length);
+                    });
+                    playing = Task.Run(() => PlayVoice(render.Result, part, highlight, token), token);
+                }
+                await playing;
+                token.ThrowIfCancellationRequested();
+            }
+            catch (Exception ex)
+            {
+                if (token.IsCancellationRequested) return;
+                narration = null;
+                if (!started)
+                {
+                    Trace("Kokoro unavailable · " + VoiceLog.Error(ex) + " · using Windows voice");
+                    Caption("Kokoro unavailable · Using Windows voice. Check the voice pack.");
+                    try { SpeakWindows(words, "", finished, failed); }
+                    catch (Exception fallback) { failed("Windows speech unavailable. " + fallback.Message); }
+                }
+                else
+                {
+                    Trace("Speech output failed · " + VoiceLog.Error(ex));
+                    failed("Playback failed. " + ex.Message);
+                }
+                return;
+            }
+            finally
+            {
+                if (narration == request) narration = null;
+                request.Dispose();
+            }
+            Trace("Speech output finished");
+            finished();
+        }
+        void SpeakWindows(string words, string voice, Action finished, Action<string> failed)
+        {
             var synth = new SpeechSynthesizer();
             speaker = synth;
-            if (!String.IsNullOrEmpty(settings.Voice)) synth.SelectVoice(settings.Voice);
+            if (!String.IsNullOrEmpty(voice)) synth.SelectVoice(voice);
             synth.Volume = Math.Max(0, Math.Min(100, settings.Volume));
             synth.Rate = Math.Max(-10, Math.Min(10, settings.Rate));
             synth.SpeakProgress += delegate(object sender, SpeakProgressEventArgs e)
@@ -233,6 +313,8 @@ namespace Batman
         }
         public void Reset()
         {
+            var current = narration; narration = null;
+            if (current != null) { current.Cancel(); Trace("Kokoro speech canceled"); }
             var engine = mic; mic = null;
             if (engine != null)
             {

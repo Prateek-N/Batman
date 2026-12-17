@@ -36,6 +36,11 @@ namespace Batman
             engine.SetInputToWaveFile(inputs.Dequeue());
         }
         string OutputFile(int index) { return Path.Combine(directory, "reply-" + index + ".wav"); }
+        protected override void PlayVoice(short[] pcm, string words, Action<int, int> highlight, CancellationToken token)
+        {
+            spoken.Add(words);
+            VoiceTests.WriteWave(OutputFile(spoken.Count), pcm);
+        }
         protected override void ConnectOutput(SpeechSynthesizer synth, string text)
         {
             spoken.Add(text);
@@ -74,7 +79,7 @@ namespace Batman
                 if (!transcript.Text.Contains("stop listening") || !transcript.Text.Contains("%"))
                     throw new Exception("Missing speech caption or recognition score.");
                 string log = devices.Log.Read();
-                foreach (string entry in new[] { "Voice request · open calculator", "Calculator window · Completed", "Speech output finished" })
+                foreach (string entry in new[] { "Voice request · open calculator", "Calculator window · Completed", "Kokoro ready", "Speech output finished" })
                     if (!log.Contains(entry)) throw new Exception("Missing log event " + entry);
                 for (int i = 1; i <= devices.spoken.Count; i++)
                     if (new FileInfo(devices.OutputFile(i)).Length <= 44) throw new Exception("No synthesized speech.");

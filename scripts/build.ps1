@@ -4,12 +4,15 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $outDir = Join-Path $root 'out'
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+& (Join-Path $PSScriptRoot 'voice.ps1')
+Copy-Item -LiteralPath (Join-Path $root 'src\lexicon-batman.txt') -Destination (Join-Path $outDir 'kokoro') -Force
+Copy-Item -LiteralPath (Join-Path $root 'VOICE-NOTICES.md') -Destination $outDir -Force
 $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $compiler = Join-Path $framework 'csc.exe'
 Add-Type -AssemblyName System.Speech
 $speech = [System.Speech.Recognition.SpeechRecognitionEngine].Assembly.Location
 $refs = @('System.dll','System.Core.dll','System.Windows.Forms.dll','System.Drawing.dll',
-    'System.Net.Http.dll','System.Web.Extensions.dll','System.Security.dll', $speech)
+    'System.Net.Http.dll','System.Web.Extensions.dll','System.Security.dll', $speech, (Join-Path $outDir 'sherpa-onnx.dll'))
 $refs += @('UIAutomationClient.dll','UIAutomationTypes.dll','WindowsBase.dll') |
     ForEach-Object { Join-Path (Join-Path $framework 'WPF') $_ }
 $flags = @('/nologo','/platform:x64','/optimize+','/warnaserror+','/utf8output','/codepage:65001')

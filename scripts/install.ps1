@@ -5,13 +5,16 @@ $source = $PSScriptRoot
 if (!(Test-Path -LiteralPath (Join-Path $source 'Batman.exe'))) {
     $source = Join-Path (Split-Path -Parent $PSScriptRoot) 'out'
 }
-foreach ($name in 'Batman.exe','batman-cli.exe') {
+$files = @('Batman.exe','batman-cli.exe','onnxruntime.dll','onnxruntime_providers_shared.dll',
+    'sherpa-onnx.dll','sherpa-onnx-c-api.dll','VOICE-NOTICES.md','kokoro\LICENSE','kokoro\lexicon-us-en.txt',
+    'kokoro\lexicon-batman.txt','kokoro\model.int8.onnx','kokoro\tokens.txt','kokoro\voices.bin')
+foreach ($name in $files) {
     if (!(Test-Path -PathType Leaf -LiteralPath (Join-Path $source $name))) {
         throw 'Build the app or extract the complete Windows archive before installing.'
     }
 }
-New-Item -ItemType Directory -Force -Path $Destination | Out-Null
-foreach ($name in 'Batman.exe','batman-cli.exe') {
+New-Item -ItemType Directory -Force -Path (Join-Path $Destination 'kokoro') | Out-Null
+foreach ($name in $files) {
     Copy-Item -LiteralPath (Join-Path $source $name) -Destination (Join-Path $Destination $name) -Force
 }
 $programs = [Environment]::GetFolderPath('Programs')

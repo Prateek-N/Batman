@@ -38,6 +38,11 @@ namespace Batman
             Directory.CreateDirectory(scratch); Storage.Root = Path.Combine(scratch, "preferences");
             try
             {
+                if (args.Contains("--missing-pack"))
+                {
+                    Case("Missing voice pack falls back to Windows speech", VoiceTests.MissingPack);
+                    return failed == 0 ? 0 : 1;
+                }
                 Case("Whole-phrase local routing and launch failures", Commands);
                 Case("Spoken launch aliases and confidence boundaries", LaunchPhrases);
                 Case("Voice log redaction, rotation, disable and clear", Diagnostics);
@@ -56,6 +61,8 @@ namespace Batman
                 Case("API root validation and per-user credential isolation", Credentials);
                 Case("Gateway URL, bearer key, completed and truncated responses", ModelGateway);
                 Case("Tray window starts in text mode and closes cleanly", Window);
+                Case("Kokoro voices, processing, settings and cancellation", () => VoiceTests.Render(args.Contains("--samples")));
+                if (args.Contains("--playback")) Case("Silent Windows playback, word positions and Stop", VoiceTests.Playback);
                 if (args.Contains("--speech"))
                 {
                     Case("Installed offline recognizer reads synthesized wake and command audio", Speech);

@@ -335,7 +335,7 @@ namespace Batman
             session.Stop(); sharing.Text = "Screen sharing off"; settingsOpen = true;
             try
             {
-                using (var dialog = new SettingsDialog(prefs))
+                using (var dialog = new SettingsDialog(prefs, log))
                 {
                     modal = dialog;
                     if (dialog.ShowDialog(this) == DialogResult.OK) dialog.Apply(prefs);

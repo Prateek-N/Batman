@@ -1,6 +1,6 @@
 # Batman
 
-Batman is a Windows x64 desktop assistant built from scratch in C#. The command bar, tray app, voice session, command dispatcher, file operations and model clients live in this repository. Windows supplies desktop input, accessibility, speech recognition and speech synthesis.
+Batman is a Windows x64 desktop assistant built from scratch in C#. The command bar, tray app, voice session, command dispatcher, file operations and model clients live in this repository. Windows supplies desktop input, accessibility and speech recognition. The bundled Kokoro model speaks English replies offline.
 
 ## Run Batman
 
@@ -11,7 +11,9 @@ On Windows 10 or 11 x64 with .NET Framework 4.8, open **Windows PowerShell** in 
 .\out\Batman.exe
 ```
 
-The build uses the Windows .NET Framework compiler and assemblies. You can also extract the **Batman-windows-x64** build artifact from GitHub Actions. Run `Batman.exe` for portable use. The included `install.ps1` installs the binaries and a Start menu shortcut for the current user. This is an unsigned development build.
+The first build uses the Windows .NET Framework compiler, `curl.exe` and `tar.exe`. It downloads about 141 MB from GitHub Releases and NuGet. [The voice setup script](scripts/voice.ps1) checks SHA-256 hashes and reuses local files in `out` on later builds. Model files and binaries stay out of Git.
+
+You can also extract the **Batman-windows-x64** build artifact from GitHub Actions. Keep the DLLs and `kokoro` folder beside `Batman.exe`. The included `install.ps1` installs the app, voice pack and a Start menu shortcut for the current user. This is an unsigned development build.
 
 ### First conversation
 
@@ -22,6 +24,20 @@ The build uses the Windows .NET Framework compiler and assemblies. You can also 
 5. Say **go to sleep** to return to the wake phrase. **Stop listening**, the **Stop** button, or tray **Stop** ends capture. During playback use Stop or Esc. The microphone is closed during speech output.
 
 Choose **Use text only** to type without microphone capture. **Try the voice** plays the greeting locally. **Listen** starts a command session directly. The command window times out after 15 seconds. **Settings** controls the installed voice, rate, volume, spoken replies, local system access and provider. Starting in the tray at login has a separate opt-in for the microphone. Closing the bar hides it. Open it from the tray or use the registered shortcut shown there. Choose **Quit** from the tray to exit.
+
+### Choose a voice
+
+Open **Settings → Offline voice**, pick a voice and click **Try the voice**. Adjust volume and speech rate, then choose **Save**. Changes apply only to Batman. A saved Windows voice stays selected after an upgrade.
+
+| Voice | Sound |
+| --- | --- |
+| Kokoro · Batman | Default for new profiles. Fenrir lowered two semitones with a slower delivery, bass boost and soft saturation. This is an original effect with no actor recordings or voice cloning. |
+| Kokoro · Adam, Fenrir or Michael | Each model voice without the Batman effects. |
+| Windows default voice or an installed voice | Uses Windows desktop speech synthesis. |
+
+Kokoro runs on the CPU without Python, a server or an API key. The first preview can take several seconds. Enabling the wake phrase prepares the fixed greeting in memory. Other speech is generated as needed and discarded after playback. Kokoro word highlighting uses estimated timing. **Stop preview** cancels a sample, and **Stop** or **Esc** cancels an assistant reply. An in-progress inference may finish in the background after Stop. Its audio is discarded.
+
+Check **Logs** for the selected voice and time to first audio. If the voice pack is missing, Batman logs the failure and tries Windows speech. Re-extract the complete ZIP or rerun the build to repair missing files. See [voice sources and licenses](VOICE-NOTICES.md).
 
 ## Troubleshoot voice commands
 
@@ -98,6 +114,6 @@ The package command builds and tests the executables, creates a portable ZIP in 
 .\out\Batman.Tests.exe --speech --voice-desktop
 ```
 
-The base suite uses temporary files, synthetic credentials, fake model replies and a real command-bar window. The optional speech check uses Windows synthesis to create WAV files and the installed English recognizer to decode them. The desktop voice test uses synthesized input, writes two temporary speech outputs, launches Calculator and issues a spoken Stop. Use `--cross-volume` when the repository and TEMP are on different fixed drives.
+The base suite uses temporary files, synthetic credentials, fake model replies, real Kokoro synthesis and a real command-bar window. Add `--samples` to the test executable to export the four greeting WAVs beside it. Use `--playback` to test silent audio, highlights and cancellation on a connected output device. The optional speech check uses Windows synthesis to create WAV files and the installed English recognizer to decode them. The desktop voice test uses synthesized input, writes two temporary Kokoro speech outputs, launches Calculator and issues a spoken Stop. Use `--cross-volume` when the repository and TEMP are on different fixed drives.
 
 [Implementation status](STATUS.md) tracks the outstanding requirements and verification. [clone.md](clone.md) is the original product brief. Its reference-project file inventory is historical context. Batman builds exclusively from the source under `src`.

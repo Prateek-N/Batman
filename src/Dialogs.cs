@@ -36,7 +36,7 @@ namespace Batman
         internal readonly NumericUpDown Volume, Rate;
         readonly Preferences sample = new Preferences();
         readonly WindowsAudio preview;
-        public SettingsDialog(Preferences p)
+        public SettingsDialog(Preferences p, VoiceLog log = null)
         {
             Text = "Batman settings"; Font = new Font("Segoe UI", 10);
             FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = MinimizeBox = false;
@@ -51,18 +51,26 @@ namespace Batman
             FileAccess = Check(grid, "Local system access (files, apps and mouse speed)", p.SystemAccess);
             Voice = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 245, AccessibleName = "Offline voice" };
             Voice.Items.Add("Windows default voice");
+            Voice.Items.AddRange(Kokoro.Names);
             try
             {
                 using (var synth = new SpeechSynthesizer())
                     foreach (var v in synth.GetInstalledVoices().Where(v => v.Enabled)) Voice.Items.Add(v.VoiceInfo.Name);
             }
             catch (InvalidOperationException) { }
-            Voice.SelectedIndex = Math.Max(0, Voice.Items.IndexOf(p.Voice ?? ""));
+            Voice.SelectedIndex = Math.Max(0, Voice.Items.IndexOf(p.Voice ?? Kokoro.BatmanVoice));
             Row(grid, "Offline voice", Voice);
             Volume = Number(grid, "Volume", 0, 100, p.Volume);
             Rate = Number(grid, "Speech rate", -10, 10, p.Rate);
-            preview = new WindowsAudio(this, sample);
+            preview = new WindowsAudio(this, sample) { Log = log };
             var play = new Button { Text = "Try the voice", AutoSize = true };
+            var previewStatus = new Label { Text = "", AutoSize = true, MaximumSize = new Size(240, 0), Visible = false };
+            preview.Transcript = message => previewStatus.Text = message;
+            preview.SpokenWord = delegate { if (previewStatus.Text == "Preparing greeting…") previewStatus.Text = Desktop.Greeting; };
+            Action stopPreview = delegate { preview.Reset(); play.Text = "Try the voice"; previewStatus.Visible = false; };
+            Voice.SelectedIndexChanged += delegate { stopPreview(); };
+            Rate.ValueChanged += delegate { stopPreview(); };
+            Volume.ValueChanged += delegate { stopPreview(); };
             var speechStatus = new Label { AutoSize = true, MaximumSize = new Size(250, 0) };
             try
             {
@@ -74,22 +82,24 @@ namespace Batman
             Row(grid, "Wake and command speech", speechStatus);
             play.Click += delegate
             {
-                preview.Reset();
-                if (play.Text == "Stop preview") { play.Text = "Try the voice"; return; }
+                if (play.Text == "Stop preview") { stopPreview(); return; }
                 sample.Volume = (int)Volume.Value;
                 sample.Rate = (int)Rate.Value;
                 sample.Voice = Voice.SelectedIndex == 0 ? "" : Voice.Text;
                 play.Text = "Stop preview";
-                Action finish = delegate { preview.Reset(); play.Text = "Try the voice"; };
+                previewStatus.Text = "Preparing greeting…";
+                previewStatus.Visible = true;
                 Action<string> error = delegate(string message)
                 {
-                    finish();
+                    stopPreview();
                     MessageBox.Show(this, message, "Voice preview");
                 };
-                try { preview.Speak(Desktop.Greeting, finish, error); }
+                try { preview.Speak(Desktop.Greeting, stopPreview, error); }
                 catch (Exception ex) { error(ex.Message); }
             };
-            Row(grid, "Local playback", play);
+            var playback = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown };
+            playback.Controls.AddRange(new Control[] { play, previewStatus });
+            Row(grid, "Local playback", playback);
             Provider = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 245, AccessibleName = "Provider" };
             Provider.Items.AddRange(Connections.Names); Provider.SelectedIndex = Math.Max(0, Provider.Items.IndexOf(p.Provider));
             Row(grid, "Question provider", Provider);

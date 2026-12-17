@@ -4,7 +4,7 @@ The first build targets Windows x64. Batman has its own C# codebase. The accepta
 
 | Acceptance area | Evidence available | Remaining work |
 | --- | --- | --- |
-| T01 · Offline interaction | Windows 11 desktop test with synthesized WAVs through the hidden bar, one greeting, verified Calculator window, final narration and spoken Stop. Separate packaged GUI smoke test. | Fresh profile, physical microphone and speaker, network disconnected, restart and login trials. |
+| T01 · Offline interaction | Windows 11 desktop test with synthesized input through the hidden bar, Kokoro greeting and reply, verified Calculator window and spoken Stop. Four local voice presets, silent output device and cancellation tests. Separate packaged GUI smoke test. | Fresh profile, physical microphone and audible speaker, network disconnected, restart and login trials. |
 | T02–T04 · Audio quality and routing | Synthesized quiet commands, silence, launch aliases, separate confidence thresholds, silent retry, live transcript, stale callback and duplicate greeting tests. | Five-speaker study, eight-hour false-wake run, echo and latency measurements, packet capture and voice interruption during playback. |
 | T05–T06 · Lifecycle and accessibility | Session tests, keyboard entry, tray, Stop, timeout, captions and login preferences. | Physical device changes, lock and suspend trials, full keyboard walkthrough, localization and display scaling. |
 | T07 · Desktop targeting | Window checks, reviewed keyboard shortcuts, text entry, scroll, labels, numbered UI Automation buttons and screenshot. | Test takeover and focus changes across apps. Add pointer control, OCR, recording and region capture. |

@@ -42,6 +42,6 @@ namespace Batman
         public string Model { get; set; }
         public string Provider { get; set; }
         public string ApiRoot { get; set; }
-        public Preferences() { Volume = 85; SpeakReplies = true; SaveDiagnostics = true; Model = ""; Provider = Connections.Names[0]; }
+        public Preferences() { Voice = Kokoro.BatmanVoice; Volume = 85; SpeakReplies = true; SaveDiagnostics = true; Model = ""; Provider = Connections.Names[0]; }
     }
 }
