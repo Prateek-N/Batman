@@ -1,0 +1,239 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Speech.Recognition;
+using System.Speech.Synthesis;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace Batman
+{
+    internal static class Tests
+    {
+        static int passed, failed;
+        static string scratch;
+        static void Check(bool condition, string description)
+        {
+            if (!condition) throw new Exception(description);
+        }
+        static void Case(string name, Action run)
+        {
+            try { run(); passed++; Console.WriteLine("PASS " + name); }
+            catch (Exception ex) { failed++; Console.Error.WriteLine("FAIL " + name + "\n" + ex); }
+        }
+        static void Throws<T>(Action run) where T : Exception
+        {
+            try { run(); } catch (T) { return; }
+            throw new Exception("Expected " + typeof(T).Name);
+        }
+        [STAThread]
+        public static int Main(string[] args)
+        {
+            scratch = Path.Combine(Path.GetTempPath(), "batman-tests-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(scratch); Storage.Root = Path.Combine(scratch, "preferences");
+            try
+            {
+                Case("Whole-phrase local routing and launch failures", Commands);
+                Case("Wake, one greeting, single-breath tail and stale callbacks", Wake);
+                Case("Sleep, full Stop, timeout and unclear speech", Lifecycle);
+                Case("Stop retires a task even if its provider completes late", Cancellation);
+                Case("Speech and microphone faults preserve captions and typed input", Faults);
+                Case("Store and replay validated workflows", Workflow);
+                Case("File review, Unicode, collisions and cancellation", FileCommands);
+                Case("Reject alternate streams, relative paths and device names", Paths);
+                Case("Local model preflight, image consent and final answers", Chat);
+                Case("API root validation and per-user credential isolation", Credentials);
+                Case("Tray window starts in text mode and closes cleanly", Window);
+                if (args.Contains("--speech")) Case("Installed offline recognizer reads synthesized wake and command audio", Speech);
+            }
+            finally { Directory.Delete(scratch, true); }
+            Console.WriteLine(passed + " passed, " + failed + " failed.");
+            return failed == 0 ? 0 : 1;
+        }
+        static void Commands()
+        {
+            string target = null;
+            foreach (string cmd in Desktop.Commands)
+                Check(Desktop.Execute(cmd, p => target = p) != null, cmd);
+            Desktop.Execute("  Open   Calculator ", p => target = p);
+            Check(target == Path.Combine(Environment.SystemDirectory, "calc.exe"), "Wrong Calculator target");
+            Check(Desktop.Execute("don't open calculator", p => { throw new Exception(); }) == null, "Substring matched");
+            Throws<IOException>(() => Desktop.Execute("open calculator", p => { throw new IOException(); }));
+        }
+        sealed class FakeAudio : IAudio
+        {
+            public Action<string> Heard, Failed;
+            public Action Reject, Done;
+            public readonly List<string> Said = new List<string>();
+            public void Reset() { Heard = null; Done = null; }
+            public void Listen(bool wake, Action<string> heard, Action reject, Action<string> failed)
+            { Heard = heard; Reject = reject; Failed = failed; }
+            public void Speak(string text, Action finished, Action<string> failed)
+            { Said.Add(text); Done = finished; Failed = failed; }
+            public void Dispose() { }
+        }
+        sealed class Fixture
+        {
+            public FakeAudio Audio = new FakeAudio();
+            public Session Session;
+            public List<string> Requests = new List<string>();
+            public string Caption;
+            public Fixture()
+            {
+                Session = new Session(Audio, (cmd, voice, token) => { Requests.Add(cmd); return Task.FromResult(new Reply("Done")); },
+                    s => {}, text => Caption = text, () => true);
+            }
+        }
+        static void Wake()
+        {
+            var f = new Fixture(); f.Session.Arm();
+            var staleWake = f.Audio.Heard;
+            staleWake("hello batman open calculator"); staleWake("hello batman");
+            Check(f.Audio.Said.SequenceEqual(new[] { Desktop.Greeting }), "Duplicate or incorrect greeting");
+            var playback = f.Audio.Done; playback(); playback();
+            Check(f.Requests.SequenceEqual(new[] { "open calculator" }), "Duplicated/lost command tail");
+            Check(f.Audio.Said.SequenceEqual(new[] { Desktop.Greeting, "Done" }), "Duplicate reply");
+            f.Audio.Done(); Check(f.Session.State == Phase.Listening, "No follow-up session");
+            f.Session.Submit("open notes", false);
+            Check(f.Audio.Said.Count == 2 && f.Session.State == Phase.Waiting, "Typed narration");
+        }
+        static void Lifecycle()
+        {
+            var f = new Fixture(); f.Session.Arm(); f.Audio.Heard("hello batman"); f.Audio.Done();
+            f.Audio.Reject(); f.Audio.Done(); f.Audio.Reject(); Check(f.Session.State == Phase.Waiting, "Second miss");
+            f.Session.Manual(); f.Session.Timeout(); Check(f.Session.State == Phase.Waiting, "Timeout");
+            f.Session.Manual(); f.Audio.Heard("go to sleep"); Check(f.Session.State == Phase.Waiting, "Sleep");
+            f.Audio.Heard("hello batman"); var stale = f.Audio.Done; f.Session.Stop(); stale();
+            Check(f.Session.State == Phase.Off && !f.Session.Armed, "Stale greeting rearmed");
+        }
+        static void Cancellation()
+        {
+            var audio = new FakeAudio(); var pending = new TaskCompletionSource<Reply>(); string caption = "";
+            CancellationToken captured = CancellationToken.None;
+            var session = new Session(audio, (cmd, voice, token) => { captured = token; return pending.Task; },
+                state => {}, s => caption = s, () => true);
+            session.Submit("test", true); session.Stop(); pending.SetResult(new Reply("private"));
+            Check(captured.IsCancellationRequested && caption == "" && audio.Said.Count == 0, "Late provider answer");
+        }
+        static void Faults()
+        {
+            var f = new Fixture(); f.Session.Arm(); f.Audio.Failed("missing microphone");
+            Check(f.Session.State == Phase.Off && f.Caption.Contains("microphone"), "Mic recovery");
+            f.Session.Manual(); f.Audio.Heard("test"); f.Audio.Failed("missing speaker");
+            Check(f.Caption.Contains("Done") && f.Caption.Contains("speaker"), "Lost caption");
+            f.Session.Submit("help", false); Check(f.Caption == "Done", "Text unavailable");
+        }
+        static void Workflow()
+        {
+            var launches = new List<string>();
+            Func<string,Reply> run = s => Workflows.Run(s, false, launches.Add, CancellationToken.None).GetAwaiter().GetResult();
+            Check(run("save workflow morning [\"open calculator\",\"invalid\"]").Text.Contains("1 to 8"), "Invalid batch accepted");
+            run("save workflow morning [\"open calculator\",\"wait\",\"open notes\"]");
+            Check(run("list workflows").Text == "morning", "Lost definition");
+            Check(run("run workflow morning").Text == "Completed 3 steps." && launches.Count == 2, "Replay");
+            var cts = new CancellationTokenSource();
+            var task = Workflows.Run("run workflow morning", true, launches.Add, cts.Token); cts.Cancel();
+            Throws<OperationCanceledException>(() => task.GetAwaiter().GetResult());
+            Check(launches.Count == 3, "Dispatched after Stop");
+            run("delete workflow morning"); Check(run("list workflows").Text.Contains("No saved"), "Delete");
+        }
+        static void FileCommands()
+        {
+            string folder = Path.Combine(scratch, "旅行"), source = Path.Combine(scratch, "note.txt");
+            string dest = Path.Combine(folder, "note copy.txt");
+            string make = "create folder \"" + folder + "\"";
+            Func<string,bool,Reply> run = (cmd, allow) => Files.Run(cmd, true, detail => allow, CancellationToken.None).GetAwaiter().GetResult();
+            Check(Files.Run(make, false, d => true, CancellationToken.None).Result.Text.Contains("Enable"), "Permission bypass");
+            run(make, false); Check(!Directory.Exists(folder), "Created after decline");
+            run(make, true); Check(Directory.Exists(folder), "Creation");
+            File.WriteAllText(source, "tést");
+            Check(run("read file \"" + source + "\"", true).Private, "File contents eligible for voice");
+            string copy = "copy file \"" + source + "\" to \"" + dest + "\"";
+            run(copy, false); Check(!File.Exists(dest), "Copied after decline");
+            run(copy, true); Check(File.ReadAllText(dest) == "tést", "Content mismatch");
+            Check(run(copy, true).Text.Contains("already exists"), "Overwrite");
+            string renamed = dest + ".renamed";
+            string rename = "rename file \"" + dest + "\" to \"" + renamed + "\"";
+            run(rename, false); Check(File.Exists(dest), "Renamed after decline");
+            run(rename, true); Check(!File.Exists(dest) && File.ReadAllText(renamed) == "tést", "Handle-bound rename");
+            var cts = new CancellationTokenSource();
+            Throws<OperationCanceledException>(() => Files.Run(copy, true, d => { cts.Cancel(); return true; }, cts.Token).GetAwaiter().GetResult());
+            Check(!File.Exists(dest), "Cancelled copy committed");
+        }
+        static void Paths()
+        {
+            foreach (var path in new[] { @"C:\NUL.txt", @"C:\tmp\..\file", @"C:\tmp\file:stream", @"\\server\share\x", "relative", @"C:\file." })
+                Throws<IOException>(() => { using (var entry = new LocalPath(path)) { } });
+        }
+        sealed class ScriptedServer : HttpMessageHandler
+        {
+            public string Metadata = "{\"model_info\":{\"format\":\"gguf\"},\"capabilities\":[\"vision\"]}";
+            public int Chats;
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+            {
+                bool chat = request.RequestUri.AbsolutePath == "/api/chat";
+                Check(request.RequestUri.Host == "127.0.0.1", "Wrong destination");
+                if (chat) Chats++;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(chat ?
+                    "{\"done\":true,\"message\":{\"content\":\"final text\"}}" : Metadata) });
+            }
+        }
+        static void Chat()
+        {
+            var server = new ScriptedServer();
+            using (var client = new LocalChat(server))
+            {
+                Func<string,Func<string>,Reply> ask = (model, capture) => client.Ask(model, "question", capture, CancellationToken.None).GetAwaiter().GetResult();
+                Check(ask("test", () => null).Text.Contains("cancelled") && server.Chats == 0, "Image sent without consent");
+                Check(ask("test", () => "synthetic-image").Text == "final text" && server.Chats == 1, "Final answer");
+                server.Metadata = "{\"remote_model\":\"hosted\",\"model_info\":{\"x\":1}}";
+                ask("test", null); ask("test-cloud", null); Check(server.Chats == 1, "Cloud route accepted");
+            }
+        }
+        static void Window()
+        {
+            using (var window = new Bar(false))
+            {
+                IntPtr handle = window.Handle;
+                window.Show(); Application.DoEvents();
+                Check(handle != IntPtr.Zero && window.Visible, "Command bar failed to open");
+                window.FullStop(); window.Hide();
+            }
+            SynchronizationContext.SetSynchronizationContext(null);
+        }
+        static void Credentials()
+        {
+            foreach (string root in new[] { "http://example.com", "https://u:p@example.com", "https://example.com/?token", "https://example.com/#fragment" })
+                Throws<ArgumentException>(() => Connections.Root("OpenAI-compatible", root));
+            Uri first = Connections.Root("OpenAI-compatible", "http://127.0.0.1:9000/v1");
+            Uri second = Connections.Root("OpenAI-compatible", "http://127.0.0.1:9000/other");
+            Connections.SaveKey(first, "synthetic-secret");
+            Check(Connections.ReadKey(first) == "synthetic-secret" && Connections.ReadKey(second) == "", "Credential isolation");
+            Check(!File.ReadAllText(Path.Combine(Storage.Root, "credentials.json")).Contains("synthetic-secret"), "Unencrypted storage");
+            Connections.SaveKey(first, ""); Check(Connections.ReadKey(first) == "", "Removal");
+        }
+        static void Speech()
+        {
+            var info = WindowsAudio.EnglishRecognizer();
+            Check(info != null, "Install a Windows English recognizer for this test.");
+            using (var synth = new SpeechSynthesizer())
+            foreach (var text in new[] { Desktop.Wake, "open calculator", "hello batman open calculator" })
+            {
+                string wav = Path.Combine(scratch, "speech.wav");
+                synth.SetOutputToWaveFile(wav); synth.Speak(text); synth.SetOutputToNull();
+                using (var engine = new SpeechRecognitionEngine(info))
+                {
+                    bool wake = text.StartsWith(Desktop.Wake); engine.LoadGrammar(WindowsAudio.MakeGrammar(info.Culture, wake));
+                    engine.SetInputToWaveFile(wav);
+                    var result = engine.Recognize(TimeSpan.FromSeconds(5));
+                    Check(result != null && result.Text == text && result.Confidence >= (wake ? 0.78f : 0.65f), "Missed " + text);
+                }
+            }
+        }
+    }
+}
