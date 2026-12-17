@@ -5,6 +5,9 @@ if (Get-Process -Name Batman -ErrorAction SilentlyContinue) {
     throw 'Close the running Batman instance before the packaged smoke test.'
 }
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+if (-not ('Batman.CalculatorWindow' -as [type])) {
+    Add-Type -Path (Join-Path $PSScriptRoot '..\src\CalculatorWindow.cs')
+}
 if (-not ('BatmanSmoke.Window' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;
@@ -60,7 +63,8 @@ try {
         Control-Named 'Calculator is open.'
     } 'a successful launch receipt'
     $null = Wait-For {
-        Get-Process -Name CalculatorApp,Calculator -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }
+        Get-Process -Name CalculatorApp,Calculator -ErrorAction SilentlyContinue |
+            Where-Object { [Batman.CalculatorWindow]::Find($_) -ne [IntPtr]::Zero }
     } 'a visible Calculator window'
     $stop = Start-Process -FilePath $AppPath -ArgumentList '--stop' -WindowStyle Hidden -PassThru
     if (!$stop.WaitForExit(5000)) { throw 'Stop-only launch did not return.' }
@@ -73,6 +77,9 @@ finally {
     if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }
     $app.Dispose()
     Get-Process -Name CalculatorApp,Calculator -ErrorAction SilentlyContinue |
-        Where-Object { $_.Id -notin $calculatorBefore -and $_.MainWindowHandle -ne 0 } |
-        ForEach-Object { $null = $_.CloseMainWindow() }
+        Where-Object { $_.Id -notin $calculatorBefore } |
+        ForEach-Object {
+            $window = [Batman.CalculatorWindow]::Find($_)
+            if ($window -ne [IntPtr]::Zero) { [BatmanSmoke.Window]::Submit($window.ToInt32(), 0x0010, $null) }
+        }
 }

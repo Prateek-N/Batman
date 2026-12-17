@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Speech.Recognition;
 using System.Speech.Synthesis;
 using System.Threading;
@@ -54,7 +55,30 @@ namespace Batman
                 foreach (var nested in Descendants(child)) yield return nested;
             }
         }
+        [DllImport("user32.dll")]
+        static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+
+        static IEnumerable<Process> Calculators()
+        {
+            return Process.GetProcessesByName("CalculatorApp").Concat(Process.GetProcessesByName("Calculator"));
+        }
         public static void Exercise(string directory)
+        {
+            var before = new HashSet<int>();
+            foreach (var process in Calculators()) using (process) before.Add(process.Id);
+            try { ExerciseSession(directory); }
+            finally
+            {
+                foreach (var process in Calculators())
+                using (process)
+                {
+                    if (before.Contains(process.Id)) continue;
+                    var window = CalculatorWindow.Find(process);
+                    if (window != IntPtr.Zero) PostMessage(window, 0x0010, IntPtr.Zero, IntPtr.Zero);
+                }
+            }
+        }
+        static void ExerciseSession(string directory)
         {
             VoiceDesktop devices = null;
             using (var window = new Bar(false, (owner, prefs) => devices = new VoiceDesktop(owner, prefs, directory)))

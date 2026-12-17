@@ -109,7 +109,7 @@ namespace Batman
                         foreach (var process in Process.GetProcessesByName(name))
                         using (process)
                         {
-                            try { visible |= process.SessionId == current.SessionId && process.MainWindowHandle != IntPtr.Zero; }
+                            try { visible |= process.SessionId == current.SessionId && CalculatorWindow.Find(process) != IntPtr.Zero; }
                             catch (InvalidOperationException) { /* The launcher exited. */ }
                         }
                         if (visible) return Reply.Completed("Calculator is open.");
